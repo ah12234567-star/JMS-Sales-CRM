@@ -69,7 +69,17 @@ function bankHtml(b,english=false){
 function hasData(value){
   return value!==null&&value!==undefined&&!['','-','—','–'].includes(String(value).trim());
 }
-function latinDigits(value){return String(value??'').replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632)).replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-1776)).replace(/[\u200e\u200f]/g,'')}
+const gregorianDate=new Intl.DateTimeFormat('en-GB',{calendar:'gregory',numberingSystem:'latn',timeZone:'Asia/Riyadh',day:'2-digit',month:'2-digit',year:'numeric'});
+function noticeDate(n){
+  const raw=String(n.date||'').replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632)).replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-1776)).replace(/[\u200e\u200f\u061c]/g,'').trim();
+  const dmy=raw.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-]((?:19|20)\d{2})$/);
+  if(dmy)return [dmy[1].padStart(2,'0'),dmy[2].padStart(2,'0'),dmy[3]].join('/');
+  const iso=raw.match(/^((?:19|20)\d{2})-(\d{2})-(\d{2})$/);
+  if(iso)return [iso[3],iso[2],iso[1]].join('/');
+  // Legacy notices used ar-SA device dates. Use their original Riyadh issue instant.
+  const issued=new Date(/^\d{4}-\d{2}-\d{2}T/.test(raw)?raw:n.created_at||NaN);
+  return Number.isFinite(issued.getTime())?gregorianDate.format(issued):'—';
+}
 function money(value,english=false){return `<span class="currency"><bdi class="number" dir="ltr">${Number(value)<0?'-':''}${fmt(Math.abs(Number(value)||0))}</bdi><span>${english?'SAR':'ريال'}</span></span>`}
 function glyph(name){
   const paths={
@@ -201,14 +211,47 @@ function documentHtml(n,settings,packs,logo,font){
     .doc.multi{display:block;min-height:0;--row-pad:1.7mm;--cell-font:9pt}
     .multi>*+*{margin-top:4mm}.multi .items{display:block}.multi .closing{break-after:avoid}
     .settlement{display:contents}.multi .settlement{display:block;break-inside:avoid}.multi .settlement>*+*{margin-top:4mm}
-</style></head><body><main class="doc" data-density="${density}">
-    <header><svg class="wave" aria-hidden="true" viewBox="0 0 720 115" preserveAspectRatio="none"><path fill="#172840" d="M0 0H720V78C435 118 250 12 0 114Z"/><path fill="#95153e" d="M0 89Q111 25 293 57Q129 40 0 114Z"/></svg><div class="brand">${logo?`<img src="${logo}" alt="شعار الشركة">`:''}<div><h1>${esc(company.name||'شركة جدة النموذجية للصناعة')}</h1><p>Jeddah Model Industrial Co. Ltd</p></div></div><div class="title"><em>READY GOODS NOTICE</em><h2>${t('إشعار بضاعة جاهزة')}</h2></div></header>
-    <section class="references"><div>${glyph('file')}<small>${t('رقم الإشعار')}</small><b>${esc(n.number||'')}</b></div><div>${glyph('date')}<small>${t('التاريخ')}</small><b>${esc(latinDigits(n.date))}</b></div><div>${glyph('layers')}<small>${t('المُصدر')}</small><b dir="auto">${esc(english?(n.rep_name_en||n.rep_name||''):(n.rep_name||''))}</b></div></section>
-    <section class="customer">${glyph('user')}<small>${t('العميل')}</small><b>${esc(english?(n.customer_name_en||n.customer_name||''):(n.customer_name||''))}</b>${n.customer_phone?`<div class="phone">${esc(n.customer_phone)}</div>`:''}</section>
+    .doc[data-density] .references div,.doc[data-density] .customer{padding-inline-start:14mm}.doc[data-density] .customer{padding-inline-end:32mm}
+    .references div,.customer{box-shadow:none;background:#f5f7fb}
+    .references{grid-template-columns:1.16fr 1.1fr 1fr}
+    .doc[data-density] .references .issued{font:700 10pt/1.65 JMSArabic,Arial,sans-serif;direction:rtl;white-space:nowrap}
+    .references .issued:dir(ltr){direction:ltr}
+    .customer{overflow:hidden;padding-inline-end:32mm;background:#eef2f9}
+    .customer .plant{width:40mm;inset-inline-start:auto;inset-inline-end:0;top:auto;bottom:0;transform:none;color:#d4deed}
+    html[lang=ar] .wave{height:100%}
+    html[lang=ar] .brand{padding:1mm 4mm;gap:4mm}
+    html[lang=ar] .title{display:grid;gap:0;justify-content:start;margin:3mm 3mm 0;line-height:1.2;border-inline-start:1mm solid #94173d;padding-inline-start:4mm;text-align:right}
+    html[lang=ar] .title h2{grid-row:1;border:0;padding:0;line-height:1.4}
+    html[lang=ar] .title em{font:10pt Arial,sans-serif;letter-spacing:.2mm;color:#42516a}
+    html[lang=en] .wave{transform:scaleX(-1);height:100%}html[lang=en] .title em{display:none}html[lang=en] .title{margin-top:6mm}html[lang=en] .brand{padding:1mm 4mm}
+    .due{position:relative;overflow:hidden;background:linear-gradient(120deg,#610624,#a31643 62%,#720526)}
+    .due .filigree{position:absolute;inset:auto 0 0;width:100%;height:34%;opacity:.55}
+    .summary .grand{background:#f8e6ee}
+    .section-title:after{display:none}
+    .section-title{position:relative;padding-bottom:1mm}
+    .section-title:before{content:"";position:absolute;bottom:0;inset-inline-start:0;width:21mm;height:.5mm;background:#981439}
+    footer{position:relative;isolation:isolate;border:0;background:none;padding:6mm 5mm 2.5mm}
+    footer svg{position:absolute;inset:0;width:100%;height:100%;z-index:-1}
+    .note p:first-child{font-size:9.5pt;text-align:center}
+    </style></head><body><main class="doc" data-density="${density}">
+    <header><svg class="wave" aria-hidden="true" viewBox="0 0 720 160" preserveAspectRatio="none">
+      <defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#e9eff8"/><stop offset="1" stop-color="#b6c7db"/></linearGradient>
+      <clipPath id="slope"><path d="M0 0H345Q225 105 0 158Z"/></clipPath></defs>
+      <g clip-path="url(#slope)"><rect width="345" height="160" fill="url(#sky)"/>
+      <path fill="#aabbd0" d="M0 123H260L0 160Z"/><path fill="#879ab2" d="M0 47L64 23V125H0Z"/>
+      <path fill="#f3f6fa" d="M64 23L242 94V119L64 125Z"/><path fill="#344963" d="M0 80L64 63L242 104V108L64 76L0 92Z"/>
+      <g stroke="#7c8da6" stroke-width="1"><path d="M64 23V125M104 39V124M139 53V123M167 65V122M190 74V122"/></g>
+      <path fill="#50647e" d="M73 85L96 89V124H73ZM111 92L132 96V123H111ZM145 99L162 102V122H145ZM173 105L186 107V121H173Z"/>
+      <path stroke="#ecf2fa" fill="none" d="M0 137L200 119M5 158L95 124M0 48L64 23L235 92"/></g>
+      <path fill="#98163f" d="M95 132C163 105 203 26 238 0H345Q265 29 95 132Z"/>
+      <path fill="#192b46" d="M0 158C216 108 210 40 307 0H720V86C610 95 395 49 190 105Q80 146 0 158Z"/>
+    </svg><div class="brand">${logo?`<img src="${logo}" alt="شعار الشركة">`:''}<div><h1>${esc(company.name||'شركة جدة النموذجية للصناعة')}</h1><p>Jeddah Model Industrial Co. Ltd</p></div></div><div class="title"><em>Ready Goods Notice</em><h2>${t('إشعار بضاعة جاهزة')}</h2></div></header>
+    <section class="references"><div>${glyph('file')}<small>${t('رقم الإشعار')}</small><b>${esc(n.number||'')}</b></div><div>${glyph('date')}<small>${t('التاريخ')}</small><b class="issued" dir="ltr">${esc(noticeDate(n))}</b></div><div>${glyph('layers')}<small>${t('المُصدر')}</small><b dir="auto">${esc(english?(n.rep_name_en||n.rep_name||''):(n.rep_name||''))}</b></div></section>
+    <section class="customer"><svg class="plant" aria-hidden="true" viewBox="0 0 165 48"><path fill="currentColor" d="M0 48V32L54 8L94 24V7H101V27L109 30V1H116V33L150 45V48H82V33L65 27V48H56V16L5 37V48ZM10 48V38L25 32V48ZM31 48V30L50 22V48Z"/></svg>${glyph('user')}<small>${t('العميل')}</small><b>${esc(english?(n.customer_name_en||n.customer_name||''):(n.customer_name||''))}</b>${n.customer_phone?`<div class="phone">${esc(n.customer_phone)}</div>`:''}</section>
     <section class="items"><h3 class="section-title">${glyph('list')}${t('تفاصيل البضاعة الجاهزة')}</h3><table><colgroup>${columns.map(c=>`<col style="width:${(c.weight/weight*100).toFixed(3)}%">`).join('')}</colgroup><thead><tr>${columns.map(c=>`<th data-column="${c.key}">${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></section>
-    <div class="settlement"><section class="money"><div class="summary"><div><span>${t('الإجمالي قبل الضريبة')}</span>${money(f.sub,english)}</div><div><span>${t('ضريبة القيمة المضافة 15%')}</span>${money(f.vat,english)}</div>${Number(n.rounding_adjustment)?`<div><span>${t('فرق التقريب')}</span>${money(n.rounding_adjustment,english)}</div>`:''}<div class="grand"><span>${t('الإجمالي شامل الضريبة')}</span>${money(f.total,english)}</div><div><span>${t('المدفوع سابقًا')}</span>${money(n.paid,english)}</div></div><aside class="due">${glyph('coin')}<span>${t('المبلغ المتبقي')}</span><bdi class="number" dir="ltr">${fmt(n.remaining)}</bdi><small>${t('ريال سعودي')}</small></aside></section>
+    <div class="settlement"><section class="money"><div class="summary"><div><span>${t('الإجمالي قبل الضريبة')}</span>${money(f.sub,english)}</div><div><span>${t('ضريبة القيمة المضافة 15%')}</span>${money(f.vat,english)}</div>${Number(n.rounding_adjustment)?`<div><span>${t('فرق التقريب')}</span>${money(n.rounding_adjustment,english)}</div>`:''}<div class="grand"><span>${t('الإجمالي شامل الضريبة')}</span>${money(f.total,english)}</div><div><span>${t('المدفوع سابقًا')}</span>${money(n.paid,english)}</div></div><aside class="due"><svg class="filigree" aria-hidden="true" viewBox="0 0 300 60" preserveAspectRatio="none">${Array.from({length:13},(_,i)=>`<path d="M0 ${i*2} Q135 ${130-i*3} 300 ${22+i*2}" fill="none" stroke="#f5bbce" stroke-width=".55"/>`).join('')}</svg>${glyph('coin')}<span>${t('المبلغ المتبقي')}</span><bdi class="number" dir="ltr">${fmt(n.remaining)}</bdi><small>${t('ريال سعودي')}</small></aside></section>
     <section class="closing">${bankSection?`<section class="bank"><h3 class="section-title">${glyph('bank')}${t('بيانات التحويل البنكي')}</h3>${bankSection}</section>`:''}<div class="note"><p>${t('يرجى تحويل المبلغ المتبقي وإرسال إشعار التحويل لتنسيق استلام البضاعة.')}</p><p class="legal">${t('هذا المستند إشعار بضاعة جاهزة صادر إلكترونيًا وليس فاتورة ضريبية.')}</p></div></section>
-    <footer aria-label="${t('تواصل الشركة')}"><span data-contact="phone"><strong>${t('هاتف:')}</strong><bdi dir="ltr">${esc(company.phone||'—')}</bdi></span><span data-contact="email"><strong>${t('إيميل:')}</strong><bdi dir="ltr">${esc(company.email||'—')}</bdi></span><span data-contact="address"><strong>${t('الموقع / العنوان:')}</strong><bdi dir="${english?'ltr':'rtl'}">${esc(english?(company.address_en||t('جدة، الصناعية الثانية')):(company.address||'—'))}</bdi></span></footer></div>
+    <footer aria-label="${t('تواصل الشركة')}"><svg viewBox="0 0 720 70" preserveAspectRatio="none" aria-hidden="true"><path fill="#97143d" d="M0 70V14Q50 -5 145 17Z"/><path fill="#192b46" d="M0 70Q36 4 136 13C300 21 643 21 686 16Q708 13 720 0V70Z"/></svg><span data-contact="phone"><strong>${t('هاتف:')}</strong><bdi dir="ltr">${esc(company.phone||'—')}</bdi></span><span data-contact="email"><strong>${t('إيميل:')}</strong><bdi dir="ltr">${esc(company.email||'—')}</bdi></span><span data-contact="address"><strong>${t('الموقع / العنوان:')}</strong><bdi dir="${english?'ltr':'rtl'}">${esc(english?(company.address_en||t('جدة، الصناعية الثانية')):(company.address||'—'))}</bdi></span></footer></div>
   </main></body></html>`;
 }
 
@@ -217,7 +260,7 @@ async function fitPrintDocument(page){
     const doc=document.querySelector('.doc');
     if(!doc)return;
     const target=271*96/25.4;
-    for(const cell of doc.querySelectorAll('td.numeric,.due .number,.currency .number')){
+    for(const cell of doc.querySelectorAll('.issued,td.numeric,.due .number,.currency .number')){
       let size=parseFloat(getComputedStyle(cell).fontSize);
       while(cell.scrollWidth>cell.clientWidth+1 && size>10)cell.style.fontSize=(--size)+'px';
       if(cell.scrollWidth>cell.clientWidth+1){cell.style.whiteSpace='normal';cell.style.overflowWrap='anywhere'}
@@ -259,3 +302,4 @@ export default async function handler(req,res){
     try{const page=await browser.newPage();await page.setContent(html,{waitUntil:'domcontentloaded'});await page.evaluate(async()=>{if(document.fonts?.ready)await document.fonts.ready;await Promise.all([...document.images].map(i=>i.decode())) });await fitPrintDocument(page);const pdf=await page.pdf({format:'A4',printBackground:true,preferCSSPageSize:true,displayHeaderFooter:false,margin:{top:'0',right:'0',bottom:'0',left:'0'}});const buffer=Buffer.from(pdf);renderedPdfs.set(cacheKey,{time:Date.now(),pdf:buffer});while(renderedPdfs.size>4)renderedPdfs.delete(renderedPdfs.keys().next().value);res.statusCode=200;res.setHeader('Content-Type','application/pdf');res.setHeader('Content-Disposition',`attachment; filename="${String(n.number||'ready-goods').replace(/[^A-Za-z0-9_-]/g,'_')}.pdf"`);res.setHeader('Cache-Control','no-store');return res.end(Buffer.from(pdf))}finally{await browser.close()}
   }catch(e){console.error('ready-goods-pdf-v15 failed:',e);res.statusCode=500;res.setHeader('Content-Type','application/json; charset=utf-8');return res.end(JSON.stringify({ok:false,error:'pdf_generation_failed',message:e?.message||String(e)}))}
 }
+
