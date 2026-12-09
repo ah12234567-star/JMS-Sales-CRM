@@ -59,8 +59,8 @@ function bankHtml(b,english=false){
   const t=value=>pdfText(value,english);
   if(!(b.bank_name||b.account_name||b.account_number||b.iban))return '';
   return `<div class="bankbar">
-    <div class="bankhero"><strong>${t('بيانات التحويل البنكي')}</strong><span>${esc(b.bank_name||'')}</span></div>
-    <div class="bankcell beneficiary"><small>${t('اسم المستفيد')}</small><b>${esc(b.account_name||'شركة جدة النموذجية للصناعة')}</b></div>
+    <div class="bankhero"><small>${english?'Bank':'البنك'}</small><span>${esc(b.bank_name||'')}</span></div>
+    <div class="bankcell beneficiary"><small>${t('اسم المستفيد')}</small><b>${esc(b.account_name||'—')}</b></div>
     <div class="bankcell"><small>${t('رقم الحساب')}</small><b dir="ltr">${esc(b.account_number||'—')}</b></div>
     <div class="bankcell iban"><small>IBAN</small><b dir="ltr">${esc(b.iban||'—')}</b></div>
   </div>`;
@@ -71,14 +71,26 @@ function hasData(value){
 }
 function latinDigits(value){return String(value??'').replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632)).replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-1776)).replace(/[\u200e\u200f]/g,'')}
 function money(value,english=false){return `<span class="currency"><bdi class="number" dir="ltr">${Number(value)<0?'-':''}${fmt(Math.abs(Number(value)||0))}</bdi><span>${english?'SAR':'ريال'}</span></span>`}
+function glyph(name){
+  const paths={
+    file:'M5 2h10l5 5v15H5z M14 2v6h6 M9 12h7 M9 16h7',
+    date:'M3 6h18v15H3z M7 3v6 M17 3v6 M3 11h18 M8 16h2 M14 16h2',
+    layers:'M2 7l10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5',
+    user:'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M4 21v-2a8 6 0 0 1 16 0v2z',
+    bank:'M2 8l10-6 10 6z M5 11v7 M12 11v7 M19 11v7 M2 21h20',
+    list:'M3 5h2 M9 5h12 M3 12h2 M9 12h12 M3 19h2 M9 19h12',
+    coin:'M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0 M4 6v12a8 3 0 0 0 16 0V6 M4 12a8 3 0 0 0 16 0'
+  };
+  return `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="${paths[name]}"/></svg>`;
+}
 function documentHtml(n,settings,packs,logo,font){
   const english=n.language==='en',t=value=>pdfText(value,english);
   const company=settings?.company||{},bank=settings?.bank||{},f=finance(n),items=n.items||[];
   const candidates=[
     {key:'index',label:'#',weight:4,value:(_,i)=>i+1},
-    {key:'type',label:t('الصنف'),weight:13,value:it=>english?(it.type_en||t(it.type)):it.type},
+    {key:'type',label:t('الصنف'),weight:13,value:it=>english?(it.type_en||t(it.type||it.name||it.product_name)):(it.type||it.name||it.product_name)},
     {key:'description',label:t('الوصف'),weight:24,value:it=>it.description},
-    {key:'size',label:t('المقاس'),weight:15,value:it=>it.size},
+    {key:'size',label:english?'Size / specs':'المقاس / المواصفات',weight:16,value:it=>[it.size,it.specifications||it.specs].filter(v=>hasData(v)&&typeof v!=='object').join(' · ')},
     {key:'qty',label:t('الكمية'),weight:10,numeric:true,value:it=>hasData(it.qty)?fmt(it.qty):''},
     {key:'unit',label:t('الوحدة'),weight:8,value:it=>english?(it.unit_en||t(it.unit)):it.unit},
     {key:'packaging',label:t('التعبئة'),weight:12,value:(_,i)=>packs[i]},
@@ -89,7 +101,7 @@ function documentHtml(n,settings,packs,logo,font){
   const columns=candidates.filter(c=>items.some((it,i)=>hasData(c.value(it,i))));
   const weight=columns.reduce((sum,c)=>sum+c.weight,0);
   const rows=items.map((it,i)=>`<tr>${columns.map(c=>`<td data-column="${c.key}" class="${c.numeric?'numeric':''}">${hasData(c.value(it,i))?`<bdi dir="${c.numeric?'ltr':'auto'}">${esc(c.value(it,i))}</bdi>`:''}</td>`).join('')}</tr>`).join('');
-  const bankSection=bankHtml(bank,english);
+  const bankSection=bankHtml({...bank,account_name:bank.account_name||((bank.iban||bank.account_number)?company.name:"")},english);
   return `<!doctype html><html lang="${english?'en':'ar'}" dir="${english?'ltr':'rtl'}"><head><meta charset="utf-8"><style>${font}
     @page{size:A4 portrait;margin:12mm}
     *{box-sizing:border-box}html,body{margin:0;background:#fff}body{width:186mm}
@@ -141,14 +153,62 @@ function documentHtml(n,settings,packs,logo,font){
     html[lang="en"] footer>span+span{border-right:0;border-left:.25mm solid #dfe3ea;padding-right:0;padding-left:2mm}
     html[lang="en"] footer{grid-template-columns:1fr 1.7fr 2fr;font-size:7pt}
     html[lang="en"] footer strong,html[lang="en"] footer bdi{font-size:7pt}
-    </style></head><body><main class="doc" data-density="${density}">
-    <header><div class="brand">${logo?`<img src="${logo}" alt="شعار الشركة">`:''}<div><h1>${esc(company.name||'شركة جدة النموذجية للصناعة')}</h1><p>Jeddah Model Industrial Co. Ltd</p></div></div><div class="title"><em>READY GOODS NOTICE</em><h2>${t('إشعار بضاعة جاهزة')}</h2></div></header>
-    <section class="references"><div><small>${t('رقم الإشعار')}</small><b>${esc(n.number||'')}</b></div><div><small>${t('التاريخ')}</small><b>${esc(latinDigits(n.date))}</b></div><div><small>${t('المُصدر')}</small><b dir="auto">${esc(english?(n.rep_name_en||n.rep_name||''):(n.rep_name||''))}</b></div></section>
-    <section class="customer"><small>${t('العميل')}</small><b>${esc(english?(n.customer_name_en||n.customer_name||''):(n.customer_name||''))}</b>${n.customer_phone?`<div class="phone">${esc(n.customer_phone)}</div>`:''}</section>
-    <section class="items"><h3 class="section-title">${t('تفاصيل البضاعة الجاهزة')}</h3><table><colgroup>${columns.map(c=>`<col style="width:${(c.weight/weight*100).toFixed(3)}%">`).join('')}</colgroup><thead><tr>${columns.map(c=>`<th data-column="${c.key}">${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></section>
-    <section class="money"><div class="summary"><div><span>${t('الإجمالي قبل الضريبة')}</span>${money(f.sub,english)}</div><div><span>${t('ضريبة القيمة المضافة 15%')}</span>${money(f.vat,english)}</div>${Number(n.rounding_adjustment)?`<div><span>${t('فرق التقريب')}</span>${money(n.rounding_adjustment,english)}</div>`:''}<div class="grand"><span>${t('الإجمالي شامل الضريبة')}</span>${money(f.total,english)}</div><div><span>${t('المدفوع سابقًا')}</span>${money(n.paid,english)}</div></div><aside class="due"><span>${t('المبلغ المتبقي')}</span><bdi class="number" dir="ltr">${fmt(n.remaining)}</bdi><small>${t('ريال سعودي')}</small></aside></section>
-    <section class="closing">${bankSection?`<section class="bank">${bankSection}</section>`:''}<div class="note"><p>${t('يرجى تحويل المبلغ المتبقي وإرسال إشعار التحويل لتنسيق استلام البضاعة.')}</p><p class="legal">${t('هذا المستند إشعار بضاعة جاهزة صادر إلكترونيًا وليس فاتورة ضريبية.')}</p></div></section>
-    <footer aria-label="${t('تواصل الشركة')}"><span data-contact="phone"><strong>${t('هاتف:')}</strong><bdi dir="ltr">0559922174</bdi></span><span data-contact="email"><strong>${t('إيميل:')}</strong><bdi dir="ltr">jeddahmodelfactory@gmail.com</bdi></span><span data-contact="address"><strong>${t('الموقع / العنوان:')}</strong><bdi dir="${english?'ltr':'rtl'}">${t('جدة، الصناعية الثانية')}</bdi></span></footer>
+        .doc{--section-gap:5mm;--row-pad:2.5mm;--cell-font:9.5pt;min-height:270mm;border:0;padding:0;color:#172840;overflow-wrap:anywhere}
+    header{display:block;position:relative;padding:0;border:0;isolation:isolate}
+    .wave{position:absolute;inset:0;width:100%;height:30mm;z-index:-1}
+    .brand{color:white;padding:2mm 5mm;gap:3mm}
+    .brand img,.doc[data-density] .brand img{width:18mm;height:17mm;background:white;border-radius:2mm;padding:1mm}
+    .brand p{color:#e2e8f0;margin:0;letter-spacing:.1mm}
+    .title,html[lang=en] .title{margin:3mm 0 0;display:flex;align-items:center;flex-direction:row-reverse;justify-content:flex-end;gap:4mm}
+    .title h2{margin:0;border-inline-start:1.4mm solid #91183a;padding-inline-start:3mm}
+    .title em{letter-spacing:.35mm}
+    .references{grid-template-columns:1.35fr 1fr 1.15fr}
+    .references div,.customer{position:relative;padding:2mm 3mm;padding-inline-start:14mm;border-radius:2.5mm;background:linear-gradient(120deg,#fff,#f2f5fa);box-shadow:0 1mm 2mm #1728400b}
+    .references svg,.customer svg{position:absolute;inset-inline-start:3.5mm;top:50%;transform:translateY(-50%);width:7mm;color:#92163c}
+    .references small,.customer small{margin:0;font-size:8.5pt}
+    .references b{font-size:11pt;line-height:1.6}
+    .references div:last-child b{font:700 10pt/1.7 JMSArabic,Arial,sans-serif;direction:inherit}
+    .customer{background:linear-gradient(110deg,#e6ecf5,#f8f9fc);border-inline-start:2mm solid #8d1539}
+    .customer small{font-weight:bold;color:#891338}
+    .section-title{display:flex;align-items:center;gap:2mm;color:#172840;margin:0 0 2mm;break-after:avoid}
+    .section-title svg{width:5.5mm;color:#92163c}
+    .section-title:after{content:"";height:.25mm;flex:1;background:#dbe1eb;margin-inline-start:2mm}
+    table{border-collapse:separate;border-spacing:0}
+    th,td{padding-inline:1mm;text-align:center;line-height:1.5;border:0;border-bottom:.2mm solid #dadfea;border-inline-end:.2mm solid #e2e5eb}
+    th{padding-block:2mm;font-size:8.5pt;border-color:#435067;background:#1d304b}
+    th:first-child{border-start-start-radius:2.4mm}th:last-child{border-start-end-radius:2.4mm}
+    td:first-child{border-inline-start:.2mm solid #e2e5eb}
+    td[data-column=description],td[data-column=type]{text-align:start;white-space:pre-line}
+    td.numeric{text-align:center}td[data-column=total]{font-weight:bold}
+    tbody tr:nth-child(even){background:#faf2f5}
+    .money{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:3mm}
+    .summary{border-radius:3mm}.summary>div{padding:2.4mm 3mm;font-size:9.5pt}
+    .summary .grand{background:#f8e9ef;color:#861437}
+    .summary .currency{font-size:11pt;font-weight:bold}
+    .due{background:radial-gradient(ellipse 95% 50% at 12% 128%,transparent 95%,#ffffff33 96%,transparent 97%),linear-gradient(130deg,#640924,#a21947 65%,#77082e);text-align:center;gap:1mm;padding:3mm;align-items:center}
+    .due svg{width:7mm}.due .number{max-width:100%}.due small{font-size:9pt;border-radius:6mm;padding:.2mm 4mm;background:#ffffff18}
+    .bank{border:0;overflow:visible;margin-bottom:3.5mm}
+    .bankbar{display:grid;grid-template-columns:1fr 1.6fr 1.18fr 1.8fr;background:#f5f7fb;border:.25mm solid #dbe1eb;border-radius:2.5mm;padding:2.5mm 0}
+    .bankhero,.bankcell{padding:0 2mm;min-width:0;background:none;text-align:center}
+    .bankcell{border-inline-start:.25mm solid #cbd3e0}
+    .bankhero small,.bankcell small{display:block;font-size:8pt;margin:0;color:#53617a}
+    .bankcell b,.bankhero span{font-size:8.5pt;font-weight:700;color:#172840;margin:0}.iban b{font:8.2pt Arial,sans-serif}
+    .note{padding:0;border:0}.note p:first-child{padding:1.6mm 3mm;background:#f9edf2;border-radius:2mm;color:#641431}
+    .note .legal{margin:0;text-align:center}
+    footer{background:#192c46;color:white;border:0;border-inline-start:2mm solid #a41b46;border-radius:2mm;padding:3mm;grid-template-columns:1fr 1.7fr 1.5fr}
+    footer strong,footer bdi[dir]{color:white;font-size:7.4pt}footer>span{white-space:normal;flex-wrap:wrap;gap:1mm}footer>span+span{border-color:#ffffff55}
+    .doc[data-density=balanced]{--row-pad:1.9mm;--section-gap:4mm}
+    .doc.multi{display:block;min-height:0;--row-pad:1.7mm;--cell-font:9pt}
+    .multi>*+*{margin-top:4mm}.multi .items{display:block}.multi .closing{break-after:avoid}
+    .multi .money{break-after:avoid}.multi .closing,.multi footer{break-before:avoid}
+</style></head><body><main class="doc" data-density="${density}">
+    <header><svg class="wave" aria-hidden="true" viewBox="0 0 720 115" preserveAspectRatio="none"><path fill="#172840" d="M0 0H720V78C435 118 250 12 0 114Z"/><path fill="#95153e" d="M0 89Q111 25 293 57Q129 40 0 114Z"/></svg><div class="brand">${logo?`<img src="${logo}" alt="شعار الشركة">`:''}<div><h1>${esc(company.name||'شركة جدة النموذجية للصناعة')}</h1><p>Jeddah Model Industrial Co. Ltd</p></div></div><div class="title"><em>READY GOODS NOTICE</em><h2>${t('إشعار بضاعة جاهزة')}</h2></div></header>
+    <section class="references"><div>${glyph('file')}<small>${t('رقم الإشعار')}</small><b>${esc(n.number||'')}</b></div><div>${glyph('date')}<small>${t('التاريخ')}</small><b>${esc(latinDigits(n.date))}</b></div><div>${glyph('layers')}<small>${t('المُصدر')}</small><b dir="auto">${esc(english?(n.rep_name_en||n.rep_name||''):(n.rep_name||''))}</b></div></section>
+    <section class="customer">${glyph('user')}<small>${t('العميل')}</small><b>${esc(english?(n.customer_name_en||n.customer_name||''):(n.customer_name||''))}</b>${n.customer_phone?`<div class="phone">${esc(n.customer_phone)}</div>`:''}</section>
+    <section class="items"><h3 class="section-title">${glyph('list')}${t('تفاصيل البضاعة الجاهزة')}</h3><table><colgroup>${columns.map(c=>`<col style="width:${(c.weight/weight*100).toFixed(3)}%">`).join('')}</colgroup><thead><tr>${columns.map(c=>`<th data-column="${c.key}">${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></section>
+    <section class="money"><div class="summary"><div><span>${t('الإجمالي قبل الضريبة')}</span>${money(f.sub,english)}</div><div><span>${t('ضريبة القيمة المضافة 15%')}</span>${money(f.vat,english)}</div>${Number(n.rounding_adjustment)?`<div><span>${t('فرق التقريب')}</span>${money(n.rounding_adjustment,english)}</div>`:''}<div class="grand"><span>${t('الإجمالي شامل الضريبة')}</span>${money(f.total,english)}</div><div><span>${t('المدفوع سابقًا')}</span>${money(n.paid,english)}</div></div><aside class="due">${glyph('coin')}<span>${t('المبلغ المتبقي')}</span><bdi class="number" dir="ltr">${fmt(n.remaining)}</bdi><small>${t('ريال سعودي')}</small></aside></section>
+    <section class="closing">${bankSection?`<section class="bank"><h3 class="section-title">${glyph('bank')}${t('بيانات التحويل البنكي')}</h3>${bankSection}</section>`:''}<div class="note"><p>${t('يرجى تحويل المبلغ المتبقي وإرسال إشعار التحويل لتنسيق استلام البضاعة.')}</p><p class="legal">${t('هذا المستند إشعار بضاعة جاهزة صادر إلكترونيًا وليس فاتورة ضريبية.')}</p></div></section>
+    <footer aria-label="${t('تواصل الشركة')}"><span data-contact="phone"><strong>${t('هاتف:')}</strong><bdi dir="ltr">${esc(company.phone||'—')}</bdi></span><span data-contact="email"><strong>${t('إيميل:')}</strong><bdi dir="ltr">${esc(company.email||'—')}</bdi></span><span data-contact="address"><strong>${t('الموقع / العنوان:')}</strong><bdi dir="${english?'ltr':'rtl'}">${esc(english?(company.address_en||t('جدة، الصناعية الثانية')):(company.address||'—'))}</bdi></span></footer>
   </main></body></html>`;
 }
 
@@ -156,20 +216,17 @@ async function fitPrintDocument(page){
   await page.evaluate(()=>{
     const doc=document.querySelector('.doc');
     if(!doc)return;
-    if(doc.dataset.density==='comfortable' && doc.getBoundingClientRect().height<=273*96/25.4+1)return;
-    const target=263*96/25.4;
-    if(doc.getBoundingClientRect().height<=target+2)return;
-    doc.dataset.density='dense';
-    doc.style.minHeight='0';
-    let scale=1;
-    for(let pass=0;pass<3;pass++){
-      const height=doc.getBoundingClientRect().height;
-      if(height<=target+1)break;
-      scale=Math.max(.85,scale*target/height);
-      document.body.style.zoom=String(scale);
-      document.body.style.width=(186/scale)+'mm';
+    const target=271*96/25.4;
+    for(const cell of doc.querySelectorAll('td.numeric,.due .number,.currency .number')){
+      let size=parseFloat(getComputedStyle(cell).fontSize);
+      while(cell.scrollWidth>cell.clientWidth+1 && size>10)cell.style.fontSize=(--size)+'px';
+      if(cell.scrollWidth>cell.clientWidth+1){cell.style.whiteSpace='normal';cell.style.overflowWrap='anywhere'}
     }
-    doc.style.minHeight=(263/scale)+'mm';
+    for(const density of ['comfortable','balanced','compact','dense']){
+      doc.dataset.density=density;
+      if(doc.getBoundingClientRect().height<=target+1)return;
+    }
+    doc.classList.add('multi');
   });
 }
 
