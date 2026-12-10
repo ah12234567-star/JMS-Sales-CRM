@@ -127,10 +127,16 @@
   ];
   function sahliRows(rows){
     const indexes=row=>fields.map(group=>row.reduce((a,h,i)=>group.some(k=>headerNorm(k)===headerNorm(h))?[...a,i]:a,[]));
-    const start=rows.findIndex(row=>indexes(row).slice(3).some(a=>a.length));
+    const buckets=['30 يوم','60 يوم','90 يوم','120 يوم','150 يوم','فوق 150 يوم'].map(headerNorm);
+    let start=rows.findIndex(row=>indexes(row).slice(3).some(a=>a.length));
+    const agingOnly=start<0;
+    if(agingOnly)start=rows.findIndex(row=>indexes(row)[2].length&&row.map(headerNorm).includes(buckets[0]));
+    const headers=(rows[start]||[]).map(headerNorm);
+    const bucketCols=buckets.map(k=>headers.indexOf(k));
+    if(start>=0&&agingOnly&&buckets.some((k,i)=>bucketCols[i]<0||headers.lastIndexOf(k)!==bucketCols[i]))throw Error('تأكد من أعمدة أعمار الديون');
     if(start<0)return null;
     const cols=indexes(rows[start]);
-    cols.forEach((a,i)=>{if(a.length>1||(!a.length&&i>=2))throw Error('عمود مفقود أو مكرر — '+fields[i][0])});
+    cols.forEach((a,i)=>{if(a.length>1||(!a.length&&i>=2&&(!agingOnly||i===2)))throw Error('عمود مفقود أو مكرر — '+fields[i][0])});
     const byName=!cols[0].length;
     const rep=document.getElementById('debtImportTargetRep')?.value;
     if(byName&&!cols[1].length)throw Error('يلزم رقم الحساب أو اسم العميل');
@@ -193,6 +199,11 @@
       seen.add(c);
       try{
         item.balance=amount(b,true);
+        if(agingOnly){
+          item.patch={};
+          item.aging=Object.fromEntries(['d30','d60','d90','d120','d150','over150'].map((k,i)=>[k,amount(row[bucketCols[i]])||0]));
+          return;
+        }
         item.patch={last_invoice_date:dateCell(id),last_invoice_amount:amount(iv),last_payment_date:dateCell(pd),last_payment_amount:amount(pv)};
         for(const k of ['invoice','payment']){
           if(!item.patch['last_'+k+'_date']&&item.patch['last_'+k+'_amount'])throw Error('مبلغ بدون تاريخ');
@@ -218,9 +229,19 @@
     result.textContent='جاهز للتحديث '+valid.length+' | مستبعد '+(plan.length-valid.length)+' | نقل '+valid.filter(x=>x.move).length+' | إضافة '+valid.filter(x=>x.create).length;
     const money=JMSFollow.cash;
     box.innerHTML='<div style="overflow:auto;max-height:42vh"><table style="white-space:nowrap;width:max-content"><thead><tr>'+['الصف','الحساب','اسم الملف','العميل بالنظام','الإجراء','المندوب','رصيد الملف','عليه مديونية','له رصيد','آخر فاتورة','قيمتها','آخر دفعة','قيمتها','التصنيف / الملاحظة'].map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+plan.map(x=>{
-      const p=x.patch||{};
+      const p=x.aging?x.c:x.patch||{};
       return '<tr style="background:'+(x.error?'#fff1ed':'#f0fdfa')+'">'+[x.line,x.code,x.name,x.c?.name,x.error?'مستبعد':x.create?'إضافة':x.move?'نقل':'تحديث',x.c&&repNameById(x.c.rep_id)+(x.move?' ← '+repNameById(x.move):''),money(x.balance),x.error?'—':money(x.balance>=500?x.balance:0),x.error?'—':money(x.balance<=-500?-x.balance:0),p.last_invoice_date,money(p.last_invoice_amount),p.last_payment_date,money(p.last_payment_amount),x.error||JMSFollow.status(p).label].map(v=>'<td style="padding:7px">'+esc(v)+'</td>').join('')+'</tr>';
     }).join('')+'</tbody></table></div>';
+    const absent=()=>!selected||selected==='file'?[]:(store().customers||[]).filter(c=>
+      c.rep_id===selected&&c.account_code&&!c.deleted&&!c.deleted_at&&!c.jms_duplicate_of&&c.status!=='deleted'&&
+      (Number(c.debt_balance)||Number(c.advance_balance))&&!plan.some(x=>x.c?.id===c.id||digits(x.code)===digits(c.account_code)));
+    const missing=absent();
+    const missingStamp=signature(missing.map(c=>({c})));
+    if(valid.length&&missing.length){
+      const section=document.createElement('details');
+      section.innerHTML='<summary>حسابات برصيد غير واردة في الملف ('+missing.length+') — حدد فقط ما تأكدت أن رصيده صفر</summary><div style="max-height:20vh;overflow:auto">'+missing.map((c,i)=>'<label style="display:block"><input type="checkbox" data-clear="'+i+'"> تصفير '+esc(c.name)+' · '+esc(c.account_code)+' · '+(Number(c.advance_balance)?'له ':'عليه ')+money(Number(c.advance_balance)||Number(c.debt_balance))+'</label>').join('')+'</div>';
+      box.prepend(section);
+    }
     if(!valid.length)return;
     const btn=document.createElement('button');
     btn.className='primary';btn.textContent='اعتماد تحديث '+valid.length+' حساب';
@@ -231,10 +252,18 @@
       const current=sahliRows(rows);
       if(!current||signature(current)!==reviewed)return alert('تغيرت بيانات الحسابات أو المطابقة. أعد المعاينة قبل الاعتماد');
       const valid=current.filter(x=>!x.error);
+      const checks=Array.from(box.querySelectorAll?.('input[data-clear]:checked')||[]);
+      if(checks.length){
+        const fresh=absent();
+        if(signature(fresh.map(c=>({c})))!==missingStamp)return alert('تغيرت الأرصدة، أعد المعاينة');
+        const clear=checks.map(el=>fresh[Number(el.dataset.clear)]);
+        if(!confirm('تأكيد تصفير الحسابات غير الواردة في الملف؟\n'+clear.map(c=>c.name+' · '+c.account_code).join('\n')))return;
+        for(const c of clear)valid.push({c,balance:0,patch:{}});
+      }
       btn.disabled=true;
       const backup=valid.map(x=>({...x.c}));
       try{
-        for(const {c,balance,patch,create,move,code} of valid){
+        for(const {c,balance,patch,create,move,code,aging} of valid){
           if(create){
             Object.assign(c,{id:uid(),created_at:new Date().toISOString(),status:'active',category:'عميل',credit_limit:0});
             store().customers.push(c);
@@ -246,7 +275,7 @@
             c.sales_rep_id=to;
           }
           if(code&&!c.account_code)c.account_code=code;
-          applyDebt(c,{balance,aging:{d30:0,d60:0,d90:0,d120:0,d150:0,over150:0}},false);
+          applyDebt(c,{balance,aging:aging||{d30:0,d60:0,d90:0,d120:0,d150:0,over150:0}},false);
           Object.assign(c,patch,{sahli_imported_at:c.updated_at});
         }
         save();
@@ -259,7 +288,7 @@
       window.renderCustomers?.();
       let synced=false;
       try{synced=await window.JMSAuthenticatedCloud?.pushAccounts(valid.map(x=>x.c))}catch{}
-      result.textContent='تم تحديث '+valid.length+' حساب · استبعاد '+(plan.length-valid.length)+(synced?' · تمت المزامنة':' · لم تتأكد مزامنة جميع الحسابات، أعد الاستيراد عند توفر الاتصال');
+      result.textContent=synced?'تم التحقق من حفظ '+valid.length+' حساب على الخادم · مستبعد '+plan.filter(x=>x.error).length:'الحفظ المحلي فقط مؤكد. تعذر التحقق من أرصدة التقرير، راجع الاتصال وأعد المعاينة';
     };
   }
   function hasAny(text, words){ const n=headerNorm(text); return words.some(w=>n.includes(headerNorm(w))); }
@@ -355,6 +384,7 @@
   function applyDebt(customer,row,moveRep){
     const originalBalance=Number(row.balance);
     const zeroSmall=originalBalance!==0 && Math.abs(originalBalance)<500;
+    if(originalBalance===0)row={...row,aging:{d30:0,d60:0,d90:0,d120:0,d150:0,over150:0}};
     const age=zeroSmall?{code:'zeroed_small',overdue:false}:ageMeta(row.aging,originalBalance);
     if(zeroSmall){
       customer.debt_zeroed_under_500_original=originalBalance;

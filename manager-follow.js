@@ -83,23 +83,34 @@ async function openReport(question=''){
  const host=document.createElement('div');host.style.padding='0 16px 20px';
  dlg.append(host);document.body.append(dlg);
  const root=host.attachShadow({mode:'open'});
- root.innerHTML='<style>'+css+'</style><nav><select aria-label="المندوب"><option value="">اختر المندوب</option></select><select aria-label="نطاق التقرير"><option value="all">كل العملاء</option><option value="imported">عملاء سهلي فقط</option></select><button disabled>طباعة / حفظ PDF</button><button>إغلاق</button></nav><main>جارٍ تحميل التقرير…</main>';
+ root.innerHTML='<style>'+css+'</style><nav><select aria-label="المندوب"><option value="">اختر المندوب</option></select><select aria-label="نطاق التقرير"><option value="all">كل العملاء</option><option value="imported">عملاء سهلي فقط</option></select><button disabled>طباعة / حفظ PDF</button><button>إغلاق</button><button id="reload">تحديث التقرير</button><small role="status"></small></nav><main>جارٍ تحميل التقرير…</main>';
  const [rep,scope]=root.querySelectorAll('select'),[print,close]=root.querySelectorAll('button'),body=root.querySelector('main');
  const active=()=>dlg.open&&manager()&&token()===session;
  close.onclick=()=>dlg.close();dlg.showModal();
  const timer=setInterval(()=>{if(!active())dlg.close()},500);
- dlg.onclose=()=>{clearInterval(timer);dlg.remove()};
+ const reload=root.querySelector('#reload'),status=root.querySelector('small');
+ let cycle,loaded=false,tierNow=-1,serial=0;
+ const refresh=async()=>{
+ if(!active())return;
+ const request=++serial;
+ status.textContent='جارٍ التحديث…';
  try{
    const response=await fetch('/api/data-sync?view=rep-follow',{headers:{Authorization:'Bearer '+session},cache:'no-store'});
    if(!response.ok)throw Error();
    const data=await response.json();
-   if(!active())return;
+   if(!active()||request!==serial)return;
    if(!Array.isArray(data.customers))throw Error();
+   const first=!loaded,oldRep=rep.value,scroll=dlg.scrollTop;
+   rep.options.length=1;
    for(const r of data.reps)rep.add(new Option(r.name,r.id));
    const found=matches(question,data.reps);
-   if(found.length===1)rep.value=found[0].id;
+   if(first&&found.length===1)rep.value=found[0].id;
+   if(!first)rep.value=oldRep;
+   loaded=true;
+   status.textContent='آخر قراءة من الخادم '+new Date().toLocaleTimeString('ar-SA',{timeZone:'Asia/Riyadh'});
    function draw(reset,filter=-1){
      if(!active())return;
+     tierNow=filter;
      const selected=data.reps.find(r=>String(r.id)===rep.value);
      print.disabled=!selected;
      if(!selected){body.textContent='اختر المندوب لعرض تقرير المتابعة والتحصيل.';return}
@@ -115,13 +126,14 @@ async function openReport(question=''){
        dlg.scrollTop=Math.max(0,top-root.querySelector('nav').getBoundingClientRect().bottom-8);
      }
    }
-   body.addEventListener('click',event=>{
+   body.onclick=event=>{
      const button=event.target.closest('button[data-tier]');
      if(!button)return;
      const tier=Number(button.dataset.tier);
      draw(false,button.getAttribute('aria-pressed')==='true'?-1:tier);
-   });
-   rep.onchange=()=>draw(true);scope.onchange=()=>draw(false);draw(true);
+   };
+   rep.onchange=()=>draw(true);scope.onchange=()=>draw(false);draw(first,tierNow);
+   if(!first)dlg.scrollTop=scroll;
    print.onclick=()=>{
      if(!active()||!rep.value)return;
      const win=window.open('','_blank');
@@ -130,7 +142,19 @@ async function openReport(question=''){
      win.document.write('<!doctype html><html dir="rtl" lang="ar"><meta charset="utf-8"><title>JMS · تقرير المندوب</title><style>'+css+'</style><body>'+body.innerHTML+'</body></html>');
      win.document.close();win.focus();win.print();
    };
- }catch{body.textContent='تعذر تحميل التقرير. تحقق من الاتصال وصلاحية جلسة الإدارة ثم أعد المحاولة.'}
+ }catch{
+   if(!active()||request!==serial)return;
+   status.textContent='تعذر التحديث، البيانات قديمة';
+   if(!loaded)body.textContent='تعذر تحميل التقرير. تحقق من الاتصال ثم اضغط تحديث التقرير.';
+   print.disabled=true;
+ }
+ };
+ reload.onclick=refresh;
+ window.addEventListener('focus',refresh);
+ window.addEventListener('jms-balances-saved',refresh);
+ cycle=setInterval(()=>{if(!document.hidden)refresh()},30000);
+ dlg.onclose=()=>{clearInterval(timer);clearInterval(cycle);window.removeEventListener('focus',refresh);window.removeEventListener('jms-balances-saved',refresh);dlg.remove()};
+ await refresh();
 }
 window.JMSManagerReport={open:openReport,request(q){
  if(!manager()||!token()||!/(تقرير|report)/i.test(q)||/زيارات|حضور|دوام|عروض|انتاج|إنتاج|أمس|اليوم|شهر|أسبوع|اسبوع|سنوي|مبيعات|مقارن|تصدير الطلبات/.test(q))return false;

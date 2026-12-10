@@ -48,7 +48,7 @@
       c.debt_zeroed_under_500_original=original;
       c.debt_age_bucket='zeroed_small';
     }
-    c.updated_at=new Date().toISOString();
+    c.debt_aging_updated_at=c.updated_at=new Date().toISOString();
     return true;
   }
   window.JMSFollow={recordPayment,balance,contact,today,age,tier,status,details,labels,t,cash};

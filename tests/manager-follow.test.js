@@ -117,6 +117,13 @@ test('customer sync keeps imported dates on a stale upload and accepts a new imp
  assert.equal(saved.phone,'new');
  await send({...prior,last_invoice_date:'2026-12-10',sahli_imported_at:'2026-12-10T11:00:00Z'});
  assert.equal(saved.last_invoice_date,'2026-12-10');
+ const old={...prior,debt_balance:650,debt_aging_updated_at:prior.sahli_imported_at,updated_at:'2026-12-10T12:00:00Z'};
+ Object.assign(prior,{debt_balance:0,advance_balance:0,debt_aging_updated_at:'2026-12-10T11:30:00Z'});
+ await send(old);
+ assert.equal(saved.debt_balance,0);
+ assert.equal(saved.debt_aging_updated_at,prior.debt_aging_updated_at);
+ await send({...old,debt_aging_updated_at:'2026-12-10T12:01:00Z'});
+ assert.equal(saved.debt_balance,650);
 });
 
 test('signed balances below the cutoff do not enter either total',()=>{

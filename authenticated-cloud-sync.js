@@ -66,9 +66,12 @@
     if(!navigator.onLine||!token())return false;
     for(let i=0;i<accounts.length;i+=150){
       const customers=accounts.slice(i,i+150);
-      const response=await fetch('/api/data-sync',{method:'POST',headers:headers(),body:JSON.stringify({data:{customers}})});
-      if(!response.ok||(await response.json()).count?.customers!==customers.length)return false;
+      const response=await fetch('/api/data-sync',{method:'POST',headers:headers(),body:JSON.stringify({verifyBalances:true,data:{customers}})});
+      if(!response.ok)return false;
+      const {count}=await response.json();
+      if(!count?.verified||count.customers!==customers.length)return false;
     }
+    window.dispatchEvent(new Event("jms-balances-saved"));
     return true;
   }
   async function sync(){const ok=await push();await pull();return ok}

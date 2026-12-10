@@ -73,4 +73,16 @@ test('Sahli workbook preview, account matching, limits, and payment dates',async
  customers[1].rep_id='rep-a';
  ctx.runSmartDebtImportV2();
  assert.match(nodes.debtImportResult.textContent,/جاهز للتحديث 0 .*مستبعد 1/);
+
+ customers[0].debt_balance=999;
+ customers[1].advance_balance=1000;
+ wb.Sheets.Sheet1=x.utils.aoa_to_sheet([['الرمز','الاسم','مندوب الحساب','30 يوم','60 يوم','90 يوم','120 يوم','150 يوم','فوق 150 يوم','الرصيد'],['001','A','',0,0,0,0,0,0,0],['2','A','',0,0,0,0,0,0,0],['3','B','',800,0,0,0,0,0,800]]);
+ const invoice=customers[0].last_invoice_date;
+ ctx.runSmartDebtImportV2();
+ await nodes.debtImportConflicts.btn.onclick();
+ assert.equal(customers[0].debt_balance,0);
+ assert.equal(customers[1].advance_balance,0);
+ assert.equal(customers[2].aging_30,800);
+ assert.equal(customers[0].last_invoice_date,invoice);
+ assert.equal(customers[3].debt_balance,999);
 });

@@ -157,7 +157,7 @@ export default async function handler(req,res){
 
           if(key==='customers'){
             const prior=existingCustomers.get(String(x.id));
-            if(prior?.sahli_imported_at){
+            if(prior?.sahli_imported_at||prior?.debt_aging_updated_at){
               const previous=Date.parse(prior.sahli_imported_at);
               const incoming=Date.parse(mapped.sahli_imported_at);
               if(!Number.isFinite(incoming)||incoming<previous||auth.role!=='admin'){
@@ -165,9 +165,14 @@ export default async function handler(req,res){
                   if(field in prior)mapped[field]=prior[field];
                 }
               }
-              if(!Number.isFinite(incoming)||incoming<previous){
+              // An aging-only import can leave the invoice snapshot unchanged.
+              const before=Date.parse(prior.debt_aging_updated_at)||previous||0;
+              const after=Date.parse(mapped.debt_aging_updated_at)||incoming||0;
+              if(after<before || (after===before && !(Date.parse(mapped.updated_at)>Date.parse(prior.updated_at)))){
+                delete mapped.debt_zeroed_under_500_original;
+                if(after<before&&prior.account_code)mapped.account_code=prior.account_code;
                 for(const field of Object.keys(prior)){
-                  if(/^(debt_|aging_|advance_balance$|account_balance_type$|account_code$)/.test(field))mapped[field]=prior[field];
+                  if(/^(debt_|aging_|advance_balance$|account_balance_type$)/.test(field))mapped[field]=prior[field];
                 }
                 if(!(Date.parse(mapped.updated_at)>Date.parse(prior.updated_at)))mapped.updated_at=prior.updated_at;
               }
@@ -195,6 +200,17 @@ export default async function handler(req,res){
         const now=new Date().toISOString();
         const rows=allowed.map(x=>({id:String(x.id),data:{...x,updated_at:x.updated_at||now},updated_at:x.updated_at||now}));
         await supabase(table+'?on_conflict=id',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify(rows)});
+        if(key==='customers'&&body.verifyBalances===true){
+          const saved=await supabase('jms_customers?select=id,data');
+          const keyed=new Map(saved.map(row=>[String(row.id),row.data]));
+          const ok=source.every(c=>{
+            const row=keyed.get(String(c.id));
+            return row && ['rep_id','debt_aging_updated_at','account_code','last_invoice_date','last_payment_date'].every(k=>String(c[k]??'')===String(row[k]??'')) &&
+              ['debt_balance','advance_balance','last_invoice_amount','last_payment_amount'].every(k=>Number(c[k]||0)===Number(row[k]||0));
+          });
+          if(!ok)return json(res,409,{error:'balance_verification_failed'});
+          result.verified=true;
+        }
         result[key]=rows.length;
       }
       return json(res,200,{ok:true,count:result});
