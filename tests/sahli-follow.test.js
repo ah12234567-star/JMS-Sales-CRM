@@ -16,7 +16,9 @@ test('Sahli workbook preview, account matching, limits, and payment dates',async
  ctx.runSmartDebtImportV2();
  assert.equal(customers[0].debt_balance,999);
  assert.ok(nodes.debtImportConflicts.btn,nodes.debtImportResult.textContent);
+ customers.splice(0,customers.length,...customers.map(c=>({...c,phone:'new'})));
  await nodes.debtImportConflicts.btn.onclick();
+ assert.equal(customers[0].phone,'new');
  assert.deepEqual(customers.map(c=>c.debt_balance),[0,500,0,999,999]);
  assert.equal(customers[0].last_invoice_date,'2025-01-01');
  assert.equal(customers[0].last_payment_date,'2025-04-15');
@@ -26,6 +28,17 @@ test('Sahli workbook preview, account matching, limits, and payment dates',async
  assert.equal(ctx.db.visits.length,0);
  assert.deepEqual([0,30,31,60,61,90,91,null].map(ctx.JMSFollow.tier),[0,0,1,1,2,2,3,4]);
  assert.match(ctx.JMSFollow.details(customers[0]),/2025-04-15/);
+ let warning='';
+ ctx.alert=s=>{warning=s};
+ ctx.runSmartDebtImportV2();
+ customers[1].debt_balance=777;
+ await nodes.debtImportConflicts.btn.onclick();
+ assert.match(warning,/تغيرت بيانات/);
+ assert.equal(customers[1].debt_balance,777);
+ nodes.debtImportTargetRep={value:'rep-a'};
+ customers[1].rep_id='rep-b';
+ ctx.runSmartDebtImportV2();
+ assert.match(nodes.debtImportConflicts.innerHTML,/لا يتبع المندوب/);
  const sheet=x.utils.aoa_to_sheet([rows[0],rows[1].slice(1),rows[2].slice(1),['المجموع',0,0,999],[0]]);
  wb.Sheets.Sheet1=sheet;
  customers[0].name='A';customers[1].name='A';customers[1].rep_id='rep-b';

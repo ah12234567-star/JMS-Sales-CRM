@@ -153,11 +153,13 @@
     rows.slice(start+1).forEach((row,i)=>{
       const [raw,name,b,id,iv,pd,pv]=read(row),code=digits(raw);
       if(!clean(b)&&(!code||code==='0')&&(!clean(name)||name===0))return;
+      if(/^(المجموع|الإجمالي|الاجمالي|المجموع الكلي|total|grand total)$/i.test(code))return;
       if(!code&&(!exact(name)||/^(المجموع|الإجمالي|الاجمالي|المجموع الكلي|total|grand total)$/i.test(exact(name))))return;
       const c=accounts.get(byName?exact(name):code);
       const item={code,name:clean(name),c,line:start+i+2};
       plan.push(item);
       if(!c){item.error=c===null?'أكثر من مطابقة بالنظام':byName?'لا يوجد اسم مطابق لدى المندوب':'لا توجد مطابقة برقم الحساب';return}
+      if(rep&&rep!=='file'&&String(c.rep_id)!==rep){item.error='الحساب لا يتبع المندوب المختار';return}
       if(seen.has(c))duplicate.add(c);
       seen.add(c);
       try{
@@ -171,7 +173,15 @@
     for(const item of plan)if(duplicate.has(item.c))item.error='حساب مكرر بالملف';
     return plan;
   }
-  function preview(plan,file,result){
+  function preview(plan,file,result,rows){
+    // The cloud poll recreates objects even when no business fields changed.
+    const signature=items=>JSON.stringify(items.filter(x=>!x.error).map(({line,c})=>[
+      line,c.id,c.name,c.rep_id,c.account_code,c.customer_code,c.erp_code,c.code,
+      Number(c.debt_balance||0),Number(c.advance_balance||0),c.last_invoice_date,
+      c.last_invoice_amount,c.last_payment_date,c.last_payment_amount,c.sahli_imported_at,
+      c.status,c.deleted,c.deleted_at,c.jms_duplicate_of,c.debt_aging_updated_at
+    ]));
+    const reviewed=signature(plan);
     const target=document.getElementById('debtImportTargetRep');
     const selected=target?.value;
     const valid=plan.filter(x=>!x.error);
@@ -187,7 +197,11 @@
     btn.className='primary';btn.textContent='اعتماد تحديث '+valid.length+' حساب';
     box.prepend(btn);
     btn.onclick=async()=>{
-      if(!canUse()||target?.value!==selected||document.getElementById('smartDebtImportFile').files[0]!==file||valid.some(x=>!store().customers.includes(x.c)))return alert('أعد المعاينة قبل الاعتماد');
+      if(btn.disabled||!canUse())return;
+      if(target?.value!==selected||document.getElementById('smartDebtImportFile')?.files?.[0]!==file)return alert('تغير الملف أو المندوب. أعد المعاينة قبل الاعتماد');
+      const current=sahliRows(rows);
+      if(!current||signature(current)!==reviewed)return alert('تغيرت بيانات الحسابات أو المطابقة. أعد المعاينة قبل الاعتماد');
+      const valid=current.filter(x=>!x.error);
       btn.disabled=true;
       const backup=valid.map(x=>({...x.c}));
       try{
@@ -392,7 +406,7 @@
         </label>
       </div>
       <div class="import-actions"><button class="import" onclick="runSmartDebtImportV2()" >قراءة الملف ومعاينة تقرير سهلي</button></div>
-      <div id="debtImportResult" class="import-result" data-i18n="ui_42a0d57c778b">لم يتم الاستيراد بعد.</div>
+      <div id="debtImportResult" class="import-result">لم يتم الاستيراد بعد.</div>
       <div id="debtImportConflicts"></div>`;
     m.classList.remove('hidden');
   };
@@ -400,14 +414,14 @@
     const file=document.getElementById('smartDebtImportFile')?.files?.[0] || document.getElementById('debtImportFile')?.files?.[0];
     const result=document.getElementById('debtImportResult');
     if(!canUse()||!file) return alert('اختر ملف الديون أولاً');
-    if(result) (window.JMSI18n?.setText || ((el,text)=>el.textContent=text))(result,'جاري قراءة الملف وفهم صف العناوين...');
+    if(result)result.textContent='جارٍ قراءة الملف…';
     readFileRows(file,(rows,err)=>{
       if(err){ if(result) result.textContent='خطأ: '+err; return; }
       if(!canUse())return;
       document.getElementById('debtImportConflicts').innerHTML='';
       try{
         const plan=sahliRows(rows);
-        if(plan)return preview(plan,file,result);
+        if(plan)return preview(plan,file,result,rows);
         if(rows.slice(0,30).some(row=>row.some(h=>/فاتور|دفع|سداد|payment|invoice/i.test(String(h)))) || !confirm('لم يتم اكتشاف تقرير سهلي. هل تريد تنفيذ استيراد أعمار الديون التقليدي الآن؟')){
           result.textContent='تحقق من أعمدة تاريخ وقيمة آخر فاتورة وآخر دفعة ورقم الحساب والرصيد';return;
         }
