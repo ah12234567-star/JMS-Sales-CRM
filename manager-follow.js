@@ -20,7 +20,7 @@ function summary(rows){
 function table(rows){
  return '<div class="scroll"><table><thead><tr>'+['العميل','المديونية','آخر فاتورة','قيمتها','منذ (يوم)','آخر سداد','قيمته','منذ (يوم)','حالة الشراء'].map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.map(c=>'<tr><td>'+esc(c.name)+'<small>'+esc(c.code)+'</small></td>'+[amount(c.debt),c.invoice||'—',c.invoice?amount(c.iv):'—',c.days??'—',c.payment||'—',c.payment?amount(c.pv):'—',c.paid??'—'].map(x=>'<td dir="ltr">'+esc(x)+'</td>').join('')+'<td><span class="t'+c.tier+'">'+tiers[c.tier]+'</span></td></tr>').join('')+'</tbody></table></div>';
 }
-function report(rep,all,scope){
+function report(rep,all,scope,filter=-1){
  const imported=all.filter(c=>c.sahli_imported_at);
  const {list,debtors,total,counts}=summary(scope==='imported'?imported:all);
  const top=debtors[0];
@@ -29,8 +29,15 @@ function report(rep,all,scope){
  const dates=imported.map(c=>Date.parse(c.sahli_imported_at)).filter(Number.isFinite);
  const coverage='<p>بيانات سهلي متوفرة لـ '+imported.length+' من '+all.length+' عميلًا'+(dates.length?' · آخر استيراد '+new Date(Math.max(...dates)+10800000).toISOString().slice(0,10):' · لم تُستورد الفواتير والدفعات بعد')+'</p>';
  if(!list.length)return title+coverage+'<p>لا يوجد عملاء في النطاق المختار.</p>';
- return title+coverage+'<div class="statsRow">'+kpi('عدد العملاء',list.length)+kpi('إجمالي المديونية',amount(total))+kpi('عملاء عليهم مديونية',debtors.length)+kpi('بدون تاريخ سداد مسجل',list.filter(c=>!c.payment).length)+'</div>'+
- '<h3>حالة العملاء حسب آخر شراء</h3><div class="statsRow">'+tiers.map((x,i)=>kpi(x+'<small>'+ranges[i]+'</small>',counts[i]+' · '+(counts[i]*100/list.length).toFixed(1)+'%','t'+i)).join('')+'</div>'+
+ const totals='<div class="statsRow">'+kpi('عدد العملاء',list.length)+kpi('إجمالي المديونية',amount(total))+kpi('عملاء عليهم مديونية',debtors.length)+kpi('بدون تاريخ سداد مسجل',list.filter(c=>!c.payment).length)+'</div>';
+ const buttons='<div class="heading"><h3>حالة العملاء حسب آخر شراء</h3><button type="button" data-tier="-1" aria-pressed="'+(filter===-1)+'">عرض الكل ('+list.length+')</button></div>'+
+ '<div class="statsRow filters">'+tiers.map((x,i)=>'<button type="button" class="t'+i+'" data-tier="'+i+'" aria-pressed="'+(filter===i)+'">'+x+'<small>'+ranges[i]+'</small><b>'+counts[i]+' · '+(counts[i]*100/list.length).toFixed(1)+'%</b></button>').join('')+'</div>';
+ if(filter>=0&&filter<tiers.length){
+   const rows=list.filter(c=>c.tier===filter);
+   return title+coverage+buttons+'<section class="results" aria-live="polite"><h3>'+tiers[filter]+' · عدد العملاء '+rows.length+' · إجمالي المديونية '+amount(rows.reduce((s,c)=>s+c.debt,0))+' ريال</h3>'+
+     (rows.length?table(rows):'<p>لا يوجد عملاء في هذا التصنيف.</p>')+'</section>';
+ }
+ return title+coverage+totals+buttons+
  '<h3>أولويات المتابعة</h3>'+
  (top?'<p>أعلى مديونية لدى '+esc(top.name)+' بمبلغ '+amount(top.debt)+' ريال، وتمثل '+(100*top.debt/total).toFixed(1)+'% من الإجمالي. '+(top.payment?'آخر سداد مسجل قبل '+top.paid+' يومًا.':'لا يوجد تاريخ سداد مسجل.')+'</p>':'')+
  (counts[3]?'<p>مضى أكثر من 90 يومًا على آخر شراء لـ '+counts[3]+' من العملاء. ابدأ بالتواصل مع '+list.filter(c=>c.tier===3).slice(0,3).map(c=>esc(c.name)).join('، ')+'.</p>':'')+
@@ -43,15 +50,22 @@ const css=`
 *{box-sizing:border-box}nav,.statsRow{display:flex;flex-wrap:wrap;gap:9px}
 nav{position:sticky;top:0;padding:12px 0;background:white;z-index:1}
 button,select{font:inherit;border:1px solid #cedce6;padding:10px;border-radius:9px;background:white;color:#163650;cursor:pointer;max-width:100%}
-button:first-of-type{background:#11675e;color:white}h2{margin:12px 0 4px}h3{color:#11675e;margin:18px 0 9px}p{line-height:1.6;margin:6px 0}
-.statsRow div{flex:1 1 130px;padding:12px;background:#eaf2fa;border-radius:12px}
+nav button:first-of-type{background:#11675e;color:white}h2{margin:12px 0 4px}h3{color:#11675e;margin:18px 0 9px}p{line-height:1.6;margin:6px 0}
+.heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:14px 0 9px}
+.heading h3{margin:0}.heading button{color:#11675e;font-weight:bold;white-space:nowrap}
+.filters button{text-align:right;border:2px solid transparent;transition:border-color .12s}
+.filters button:hover,.filters button[aria-pressed=true]{border-color:currentColor}
+.filters button[aria-pressed=true] b:before{content:'✓ '}
+button:focus-visible{outline:3px solid #227cb2;outline-offset:2px}
+.results{scroll-margin-top:12px}
+.statsRow div,.filters button{flex:1 1 130px;padding:12px;background:#eaf2fa;border-radius:12px}
 b,small{display:block;margin-top:5px}b{font-size:20px}small{font-size:12px;opacity:.85}
 .scroll{overflow:auto}table{width:100%;font:13px Arial;border-collapse:collapse;text-align:center}
 th,td{padding:9px 6px;white-space:nowrap}th{background:#193d5b;color:white}td:first-child{text-align:right;white-space:normal;min-width:170px}
 tr:nth-child(even){background:#f4f8fa}span{border-radius:7px;padding:4px}
 .t0{background:#d9f7e6!important;color:#145737}.t1{background:#fff3be!important;color:#735707}.t2{background:#ffe7cf!important;color:#924511}.t3{background:#ffe4e3!important;color:#942e36}.t4{background:#eef1f5!important;color:#415064}
 @page{size:A4 landscape;margin:10mm}
-@media print{body{font:13px Arial;color:#163650;print-color-adjust:exact}nav{display:none}.scroll{overflow:visible}table{font-size:11px}td,th{padding:5px}tr,.statsRow{break-inside:avoid}h3{break-after:avoid}}
+@media print{.heading button,.filters:has(button[aria-pressed=true]),.heading:has(button[aria-pressed=false]){display:none}body{font:13px Arial;color:#163650;print-color-adjust:exact}nav{display:none}.scroll{overflow:visible}table{font-size:11px}td,th{padding:5px}tr,.statsRow{break-inside:avoid}h3{break-after:avoid}}
 `;
 function matches(q,reps){
  const words=norm(q).split(/[^\p{L}\p{N}]+/u);
@@ -80,16 +94,29 @@ async function openReport(question=''){
    for(const r of data.reps)rep.add(new Option(r.name,r.id));
    const found=matches(question,data.reps);
    if(found.length===1)rep.value=found[0].id;
-   function draw(reset){
+   function draw(reset,filter=-1){
      if(!active())return;
      const selected=data.reps.find(r=>String(r.id)===rep.value);
      print.disabled=!selected;
      if(!selected){body.textContent='اختر المندوب لعرض تقرير المتابعة والتحصيل.';return}
      const all=data.customers.filter(c=>String(c.rep_id)===rep.value);
      if(reset)scope.value=all.some(c=>c.sahli_imported_at)?'imported':'all';
-     body.innerHTML=report(selected,all,scope.value);
+     body.innerHTML=report(selected,all,scope.value,filter);
+     print.textContent=filter<0?'طباعة / حفظ PDF':'طباعة التصنيف / حفظ PDF';
      dlg.scrollTop=0;
+     if(filter>=0){
+       const current=body.querySelector('[data-tier="'+filter+'"]');
+       current?.focus({preventScroll:true});
+       const top=body.querySelector('.heading').getBoundingClientRect().top;
+       dlg.scrollTop=Math.max(0,top-root.querySelector('nav').getBoundingClientRect().bottom-8);
+     }
    }
+   body.addEventListener('click',event=>{
+     const button=event.target.closest('button[data-tier]');
+     if(!button)return;
+     const tier=Number(button.dataset.tier);
+     draw(false,button.getAttribute('aria-pressed')==='true'?-1:tier);
+   });
    rep.onchange=()=>draw(true);scope.onchange=()=>draw(false);draw(true);
    print.onclick=()=>{
      if(!active()||!rep.value)return;

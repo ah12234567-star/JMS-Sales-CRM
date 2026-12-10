@@ -48,3 +48,27 @@ test('linked empty customer appears once and stale devices cannot overwrite the 
  const post=await ctx.handler({method:'POST',body:{data:{customers:[{id:'2'}]}}},res);
  assert.equal(post.body.count.customers,0);
 });
+test('Othman purchase cards filter every row, including customers without debts',()=>{
+ const ctx={window:{}};
+ vm.runInNewContext(src('sahli-follow.js'),ctx);
+ ctx.JMSFollow=ctx.window.JMSFollow;
+ vm.runInNewContext(src('manager-follow.js').replace('window.JMSManagerReport=', 'window.report=report;window.JMSManagerReport='),ctx);
+ const counts=[4,5,4,53,1],days=[30,60,90,91,null];
+ const rows=counts.flatMap((n,i)=>Array.from({length:n},(_,j)=>({
+    name:'account-'+i+'-'+j,sahli_imported_at:'2026-12-10',debt_balance:j===0?900:0,
+    last_invoice_date:i===4?'':new Date(Date.parse(ctx.JMSFollow.today())-days[i]*86400000).toISOString().slice(0,10)
+ })));
+ rows.push({name:'outside scope'});
+ const render=i=>ctx.window.report({name:'عثمان'},rows,'imported',i);
+ counts.forEach((n,i)=>{
+   const html=render(i);
+   assert.equal((html.match(/<td>account-/g)||[]).length,n);
+   assert.equal((html.split('<td>account-'+i+'-').length-1),n);
+   assert.ok(html.includes('data-tier="'+i+'" aria-pressed="true"'));
+   assert.ok(!html.includes('outside scope'));
+   assert.ok(html.includes('إجمالي المديونية 900.00'));
+ });
+ assert.ok(render(-1).includes('عرض الكل (67)'));
+ assert.ok(ctx.window.report({name:'عثمان'},rows,'all',4).includes('outside scope'));
+ assert.ok(ctx.window.report({name:'عثمان'},[rows[0]],'all',3).includes('لا يوجد عملاء في هذا التصنيف'));
+});
