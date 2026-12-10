@@ -6,8 +6,8 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const norm=v=>String(v||'').replace(/[أإآ]/g,'ا').replace(/[ة]/g,'ه').replace(/[ـً-ْ]/g,'').trim().toLowerCase();
 const amount=n=>n==null?'—':Number(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const valid=s=>/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))?s:'';
-const tiers=['نشط','يحتاج متابعة','يحتاج زيارة','متوقف عن الشراء','بدون تاريخ مسجل'];
-const ranges=['حتى 30 يومًا','31 إلى 60 يومًا','61 إلى 90 يومًا','أكثر من 90 يومًا','آخر فاتورة غير معروفة'];
+const tiers=['نشط','يحتاج متابعة','يحتاج زيارة','آخر شراء قبل أكثر من 90 يومًا','بدون تاريخ مسجل'];
+const ranges=['حتى 30 يومًا','31 إلى 60 يومًا','61 إلى 90 يومًا','بحسب آخر فاتورة مسجلة','آخر فاتورة غير معروفة'];
 function summary(rows){
  const list=rows.map(c=>{
    const invoice=valid(c.last_invoice_date),payment=valid(c.last_payment_date);

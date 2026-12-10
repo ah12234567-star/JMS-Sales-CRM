@@ -1543,6 +1543,10 @@ function convertQuoteToOrder(qid){
     return Math.floor((new Date(safeToday()+'T00:00:00')-d)/86400000);
   };
   window.customerState = function(c){
+    if(c.sahli_imported_at||c.last_invoice_date){
+      const level=JMSFollow.tier(JMSFollow.age(c.last_invoice_date));
+      return [JMSFollow.status(c).label,['ok','warn','warn','late','never-visited'][level]];
+    }
     const d=daysFrom(lastVisit(c.id));
     if(d===null) return ['لم تتم زيارته','never-visited'];
     if(d===0) return ['تمت زيارته اليوم','ok'];
@@ -4490,7 +4494,7 @@ askJmsAI = async function(q){
   const customerOrders = id => (window.db?.orders||[]).filter(o=>o.customer_id===id);
   const customerCollections = id => (window.db?.collections||[]).filter(x=>x.customer_id===id);
   function scoreCustomer(c){
-    const late=daysFromDate(lastVisitDate(c.id));
+    const late=daysFromDate(JMSFollow.contact(c,lastVisitDate(c.id)));
     const debt=Number(c.debt_balance||0);
     const orders=customerOrders(c.id).length;
     let s=100;
@@ -4501,12 +4505,12 @@ askJmsAI = async function(q){
     return Math.max(5,Math.min(100,s));
   }
   function priorityText(c){
-    const late=daysFromDate(lastVisitDate(c.id));
+    const late=daysFromDate(JMSFollow.contact(c,lastVisitDate(c.id)));
     const debt=Number(c.debt_balance||0);
     if(debt>0 && late>20) return 'أولوية عالية: تحصيل + زيارة متابعة';
     if(late>=30) return 'زيارة عاجلة: العميل لم يُزار منذ فترة';
     if(debt>0) return 'متابعة تحصيل ودية';
-    if(customerOrders(c.id).length===0) return 'فرصة بيع: لا توجد طلبات مسجلة';
+    if(!c.last_invoice_date&&customerOrders(c.id).length===0) return 'فرصة بيع: لا توجد طلبات مسجلة';
     return 'عميل مستقر: حافظ على العلاقة';
   }
   function findCardCustomer(card){
@@ -4849,7 +4853,7 @@ askJmsAI = async function(q){
   };
 
   function customerAiScore(c){
-    const last=lastVisitDate(c.id); const days=daysSince(last); const debt=Number(c.debt_balance||0); const orders=customerOrders(c.id).length; const quotes=customerQuotes(c.id).length;
+    const last=JMSFollow.contact(c,lastVisitDate(c.id)); const days=daysSince(last); const debt=Number(c.debt_balance||0); const orders=customerOrders(c.id).length; const quotes=customerQuotes(c.id).length;
     let s=55 + Math.min(20,orders*4) + Math.min(12,quotes*3);
     if(days>45) s-=25; else if(days>30) s-=15; else if(days<15) s+=8;
     if(debt>0) s-=Math.min(25,Math.round(debt/800));
@@ -4857,11 +4861,14 @@ askJmsAI = async function(q){
     if(c.lat||c.lng||String(c.location||'').includes('maps')) s+=5;
     return Math.max(5,Math.min(99,s));
   }
-  function customerAiLabel(c){const s=customerAiScore(c); if(s>=80)return 'عميل ممتاز'; if(Number(c.debt_balance||0)>0 && daysSince(lastVisitDate(c.id))>25)return 'خطر تحصيل'; if(daysSince(lastVisitDate(c.id))>45)return 'متوقف يحتاج زيارة'; if(customerOrders(c.id).length===0)return 'فرصة بيع أول طلب'; return 'يحتاج متابعة';}
+  function customerAiLabel(c){
+    if(c.sahli_imported_at||c.last_invoice_date)return JMSFollow.status(c).label;
+    if(!lastVisitDate(c.id)&&!customerOrders(c.id).length)return 'لا توجد بيانات شراء';
+    const s=customerAiScore(c); if(s>=80)return 'عميل ممتاز'; if(Number(c.debt_balance||0)>0 && daysSince(lastVisitDate(c.id))>25)return 'خطر تحصيل'; if(daysSince(lastVisitDate(c.id))>45)return 'يحتاج متابعة ميدانية'; if(customerOrders(c.id).length===0)return 'فرصة بيع أول طلب'; return 'يحتاج متابعة';}
   function buildDailyTasks(){
     const customers=(typeof allowedCustomers==='function'?allowedCustomers():db.customers||[]);
     const tasks=[];
-    customers.filter(c=>daysSince(lastVisitDate(c.id))>=30).slice(0,8).forEach(c=>tasks.push({type:'visit',priority:90,txt:`زيارة ${c.name} لأنه لم تتم زيارته منذ ${daysSince(lastVisitDate(c.id))} يوم`,customer_id:c.id,rep_id:c.rep_id}));
+    customers.filter(c=>daysSince(JMSFollow.contact(c,lastVisitDate(c.id)))>=30).slice(0,8).forEach(c=>tasks.push({type:'visit',priority:90,txt:`زيارة ${c.name} لأنه لم تتم زيارته منذ ${daysSince(lastVisitDate(c.id))} يوم`,customer_id:c.id,rep_id:c.rep_id}));
     customers.filter(c=>Number(c.debt_balance||0)>0).sort((a,b)=>Number(b.debt_balance||0)-Number(a.debt_balance||0)).slice(0,8).forEach(c=>tasks.push({type:'collection',priority:85,txt:`متابعة تحصيل ${c.name}: ${sar(c.debt_balance)} ريال`,customer_id:c.id,rep_id:c.rep_id}));
     customers.filter(c=>!normPhone(c.phone) || !(c.lat||c.lng||c.location)).slice(0,8).forEach(c=>tasks.push({type:'data',priority:60,txt:`استكمال بيانات ${c.name}: ${!normPhone(c.phone)?'رقم جوال ':''}${!(c.lat||c.lng||c.location)?'موقع العميل':''}`,customer_id:c.id,rep_id:c.rep_id}));
     (db.quotes||[]).filter(q=>['pending','draft',''].includes(String(q.status||'').toLowerCase()) || String(q.status||'').includes('انتظار')).slice(0,6).forEach(q=>tasks.push({type:'quote',priority:70,txt:`متابعة عرض السعر ${q.quote_no||q.id} للعميل ${customerLabel(q.customer_id)}`,customer_id:q.customer_id,rep_id:q.rep_id}));
@@ -4894,7 +4901,7 @@ askJmsAI = async function(q){
   };
   function enrichCustomerCards(){
     document.querySelectorAll('.customer-card').forEach(card=>{
-      if(card.dataset.aiGrowth==='1') return; const name=card.querySelector('h3')?.textContent?.trim(); const c=(db.customers||[]).find(x=>String(x.name||'').trim()===name); if(!c)return; card.dataset.aiGrowth='1'; const score=customerAiScore(c);
+      if(card.dataset.aiGrowth==='1') return; const name=card.querySelector('h3')?.textContent?.trim(); const c=(db.customers||[]).find(x=>card.dataset.customerId?String(x.id)===card.dataset.customerId:String(x.name||'').trim()===name); if(!c)return; card.dataset.aiGrowth='1'; const score=customerAiScore(c);
       const div=document.createElement('div'); div.className='jms-customer-score'; div.innerHTML=`<span>${esc(customerAiLabel(c))}</span><span class="circle">${score}</span>`; const actions=card.querySelector('.customer-actions,.actions,.row-actions')||card; actions.parentNode.insertBefore(div,actions);
       const btn=document.createElement('button'); btn.className='jms-growth-btn purple'; (window.JMSI18n?.setText || ((el,text)=>el.textContent=text))(btn,"ملف 360"); btn.onclick=()=>jmsOpenCustomer360Growth(c.id); (card.querySelector('.customer-actions,.actions,.row-actions')||card).appendChild(btn);
     });
@@ -5283,7 +5290,7 @@ askJmsAI = async function(q){
     if(seg==='all') return true;
     if(seg==='debt') return debt>0;
     if(seg==='late_visit') return lastDays>=30;
-    if(seg==='inactive') return orders.length===0 || lastDays>=45;
+    if(seg==='inactive') return JMSFollow.tier(JMSFollow.age(c.last_invoice_date))===3;
     if(seg==='no_location') return !(c.lat&&c.lng) && !String(c.location||'').includes('google');
     if(seg==='hot_leads') return String(c.category||'').includes('محتمل') || String(c.notes||'').includes('رادار');
     if(seg==='no_order_30') return orders.length===0 || daysSince((orders.sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')))[0]||{}).date)>=30;
