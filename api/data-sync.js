@@ -106,6 +106,10 @@ export default async function handler(req,res){
       const visible=new Map(out.customers.map(c=>[String(c.id),c]));
       out.linkedCustomerIds=[];
       out.customers=out.customers.filter(c=>{
+        if(c.deleted_at&&c.status==='deleted'&&!c.jms_duplicate_of){
+          out.linkedCustomerIds.push(String(c.id));
+          return false;
+        }
         const primary=visible.get(String(c.jms_duplicate_of||''));
         if(!primary||primary===c||primary.jms_duplicate_of||primary.rep_id!==c.rep_id||
            !primary.account_code||c.account_code||primary.name!==c.name||Number(c.debt_balance||0)!==0)return true;
@@ -137,11 +141,14 @@ export default async function handler(req,res){
       for(const [key,table] of Object.entries(TABLES)){
         const source=Array.isArray(data[key])?data[key]:[];
         if(!source.length){result[key]=0;continue;}
-        const linked=key==='customers'?new Set((await supabase('jms_customers?select=id&data->>jms_duplicate_of=not.is.null')).map(row=>String(row.id))):new Set();
+        const linked=key==='customers'?new Set((await supabase('jms_customers?select=id&or=(data->>jms_duplicate_of.not.is.null,data->>deleted_at.not.is.null)')).map(row=>String(row.id))):new Set();
         const normalized=source.filter(x=>!linked.has(String(x?.id))).map(x=>{
           const mapped={...x,rep_id:repFromKeys(x,resolve)||clean(x?.rep_id)};
 
-          if(key==='customers')delete mapped.jms_duplicate_of;
+          if(key==='customers'){
+            delete mapped.jms_duplicate_of;
+            delete mapped.deleted_at;
+          }
           return key==='customers'?zeroSmallCustomerDebt(mapped):mapped;
         });
         const allowed=normalized.filter(x=>x&&x.id&&ownedBy(auth,x)).slice(0,1000);
