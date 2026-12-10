@@ -29,7 +29,30 @@ function grouped(rows){
    return table(members).replace('<thead>','<thead><tr class="group"><th colspan="10" class="t'+i+'">'+heading+'</th></tr>');
  }).join('');
 }
+const reviewHeaders=['العميل','رقم الحساب','عليه مديونية','آخر فاتورة','قيمتها','آخر سداد','قيمته','حالة الشراء','تمت المراجعة','موعد السداد المتوقع','ملاحظات المندوب'];
+function reviewData(rep,all,scope){
+ const {list}=summary(all.filter(c=>String(c.rep_id)===String(rep.id)&&(scope!=='imported'||c.sahli_imported_at)));
+ const rows=list.filter(c=>c.debt>0).map(c=>[String(c.name||''),String(c.code||''),c.debt,c.invoice||'',c.iv??'',c.payment||'',c.pv??'',tiers[c.tier],'','','']);
+ return {rows,title:'مراجعة الديون · '+rep.name+' · '+JMSFollow.today()+' · '+(scope==='imported'?'عملاء سهلي':'كل العملاء'),total:rows.reduce((sum,r)=>sum+r[2],0)};
+}
+function reviewHtml({rows,title,total}){
+ return '<div class="heading"><h2>'+esc(title)+'</h2><button data-tier="-1">عرض الكل</button></div>'+
+ '<h3>عدد العملاء '+rows.length+' · إجمالي المديونية '+amount(total)+' ريال</h3>'+
+ (rows.length?'<div class="scroll"><table class="review"><thead><tr>'+reviewHeaders.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+
+ rows.map(r=>'<tr>'+r.map((v,i)=>'<td>'+(i===8?'□':v===''?(i>8?'':'—'):esc([2,4,6].includes(i)?amount(v):v))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>':'<p>لا توجد مديونيات في النطاق المختار.</p>');
+}
+function reviewFile({rows,title,total}){
+ const book=XLSX.utils.book_new();
+ const sheet=XLSX.utils.aoa_to_sheet([[title],['عدد العملاء',rows.length,'إجمالي المديونية بالريال',total],reviewHeaders,...rows]);
+ sheet['!cols']=[46,18,23,17,15,17,15,23,18,23,42].map(wch=>({wch}));
+ sheet['!merges']=[XLSX.utils.decode_range('A1:K1')];
+ sheet['!autofilter']={ref:'A3:K'+(rows.length+3)};
+ book.Workbook={Views:[{RTL:true}]};
+ XLSX.utils.book_append_sheet(book,sheet,'مراجعة الديون');
+ return XLSX.write(book,{type:'array',bookType:'xlsx'});
+}
 function report(rep,all,scope,filter=-1){
+ if(filter===6)return reviewHtml(reviewData(rep,all,scope));
  const imported=all.filter(c=>c.sahli_imported_at);
  const {list,debtors,total,counts}=summary(scope==='imported'?imported:all);
  const top=debtors[0];
@@ -40,12 +63,12 @@ function report(rep,all,scope,filter=-1){
  const dates=imported.map(c=>Date.parse(c.sahli_imported_at)).filter(Number.isFinite);
  const coverage='<p>بيانات سهلي متوفرة لـ '+imported.length+' من '+all.length+' عميلًا'+(dates.length?' · آخر استيراد '+new Date(Math.max(...dates)+10800000).toISOString().slice(0,10):' · لم تُستورد الفواتير والدفعات بعد')+'</p>';
  if(!list.length)return title+coverage+'<p>لا يوجد عملاء في النطاق المختار.</p>';
- const totals='<div class="statsRow">'+kpi('عدد العملاء',list.length)+kpi('إجمالي المديونية',amount(total))+'<button class="debtFilter" type="button" data-tier="6" aria-pressed="false">عملاء عليهم مديونية<b>'+debtors.length+'</b></button>'+'<button class="creditFilter" type="button" data-tier="5" aria-pressed="false">لهم رصيد ('+credits.length+')<b>'+totalCredit(credits)+'</b></button>'+kpi('بدون تاريخ سداد مسجل',list.filter(c=>!c.payment).length)+'</div>';
+ const totals='<div class="statsRow">'+kpi('عدد العملاء',list.length)+kpi('إجمالي المديونية',amount(total))+'<button class="debtFilter" type="button" data-tier="6" aria-pressed="false">مراجعة الديون<small>عملاء عليهم مديونية</small><b>'+debtors.length+'</b></button>'+'<button class="creditFilter" type="button" data-tier="5" aria-pressed="false">لهم رصيد ('+credits.length+')<b>'+totalCredit(credits)+'</b></button>'+kpi('بدون تاريخ سداد مسجل',list.filter(c=>!c.payment).length)+'</div>';
  const buttons='<div class="heading"><h3>حالة العملاء حسب آخر شراء</h3><button type="button" data-tier="-1" aria-pressed="'+(filter===-1)+'">عرض الكل ('+list.length+')</button></div>'+
  '<div class="statsRow filters">'+tiers.map((x,i)=>'<button type="button" class="t'+i+'" data-tier="'+i+'" aria-pressed="'+(filter===i)+'">'+x+'<small>'+ranges[i]+'</small><b>'+counts[i]+' · '+(counts[i]*100/list.length).toFixed(1)+'%</b></button>').join('')+'</div>';
- if(filter>=0&&filter<=6){
-   const rows=filter===6?debtors:filter===5?credits:list.filter(c=>c.tier===filter);
-   return title+coverage+buttons+'<section class="results" aria-live="polite"><h3>'+(filter===6?'التحصيل بحسب المديونية':filter===5?'عملاء لهم رصيد':tiers[filter])+' · عدد العملاء '+rows.length+' · إجمالي المديونية '+amount(rows.reduce((s,c)=>s+c.debt,0))+' ريال · لهم رصيد '+totalCredit(rows)+' ريال</h3>'+
+ if(filter>=0&&filter<=5){
+   const rows=filter===5?credits:list.filter(c=>c.tier===filter);
+   return title+coverage+buttons+'<section class="results" aria-live="polite"><h3>'+(filter===5?'عملاء لهم رصيد':tiers[filter])+' · عدد العملاء '+rows.length+' · إجمالي المديونية '+amount(rows.reduce((s,c)=>s+c.debt,0))+' ريال · لهم رصيد '+totalCredit(rows)+' ريال</h3>'+
      (rows.length?(filter>=5?grouped(rows):table(rows)):'<p>لا يوجد عملاء في هذا التصنيف.</p>')+'</section>';
  }
  return title+coverage+totals+buttons+
@@ -71,14 +94,14 @@ button:focus-visible{outline:3px solid #227cb2;outline-offset:2px}
 .creditFilter{flex:1 1 130px;background:#dcfce7;color:#166534;border-color:#86cf9d;text-align:right}.creditFilter:hover{border-color:#166534}
 .statsRow div,.filters button{flex:1 1 130px;padding:12px;background:#eaf2fa;border-radius:12px}
 b,small{display:block;margin-top:5px}b{font-size:20px}small{font-size:12px;opacity:.85}
-.debtFilter{flex:1 1 130px;text-align:right;background:#eaf2fa}
+.review td:nth-child(3){color:#943a22}.review td:nth-child(11){min-width:100px}.review td{border:1px solid #cbd5df}.review td:first-child{min-width:135px}#shareDebt{background:#11675e;color:white}.debtFilter{flex:1 1 130px;text-align:right;background:#eaf2fa}
 .group th{text-align:right;font-size:15px;padding:10px 12px}
 .scroll{overflow:auto;margin-top:14px}table{width:100%;font:13px Arial;border-collapse:collapse;text-align:center}
 th,td{padding:9px 6px;white-space:nowrap}th{background:#193d5b;color:white}td:first-child{text-align:right;white-space:normal;min-width:170px}
 td:nth-child(3){color:#11675e;font-weight:bold}tr:nth-child(even){background:#f4f8fa}span{border-radius:7px;padding:4px}
 .t0{background:#d9f7e6!important;color:#145737}.t1{background:#fff3be!important;color:#735707}.t2{background:#ffe7cf!important;color:#924511}.t3{background:#ffe4e3!important;color:#942e36}.t4{background:#eef1f5!important;color:#415064}
 @page{size:A4 landscape;margin:10mm}
-@media print{thead{display:table-header-group;break-after:avoid}.group th{font-size:13px;padding:6px}.heading button,.filters:has(button[aria-pressed=true]),.heading:has(button[aria-pressed=false]){display:none}body{font:13px Arial;color:#163650;print-color-adjust:exact}nav{display:none}.scroll{overflow:visible}table{font-size:11px}td,th{padding:4px}td:last-child,th{white-space:normal}td:nth-child(3){color:#11675e;font-weight:bold}tr,.statsRow{break-inside:avoid}h3{break-after:avoid}}
+@media print{.review{table-layout:fixed;width:100%}.review td,.review th{white-space:normal;overflow-wrap:anywhere;font-size:10px}.review th:first-child,.review th:last-child{width:15%}.review td{height:32px}thead{display:table-header-group;break-after:avoid}.group th{font-size:13px;padding:6px}.heading button,.filters:has(button[aria-pressed=true]),.heading:has(button[aria-pressed=false]){display:none}body{font:13px Arial;color:#163650;print-color-adjust:exact}nav{display:none}.scroll{overflow:visible}table{font-size:11px}td,th{padding:4px}td:last-child,th{white-space:normal}td:nth-child(3){color:#11675e;font-weight:bold}tr,.statsRow{break-inside:avoid}h3{break-after:avoid}}
 `;
 function matches(q,reps){
  const words=norm(q).split(/[^\p{L}\p{N}]+/u);
@@ -92,12 +115,14 @@ async function openReport(question=''){
  const host=document.createElement('div');host.style.padding='0 16px 20px';
  dlg.append(host);document.body.append(dlg);
  const root=host.attachShadow({mode:'open'});
- root.innerHTML='<style>'+css+'</style><nav><select aria-label="المندوب"><option value="">اختر المندوب</option></select><select aria-label="نطاق التقرير"><option value="all">كل العملاء</option><option value="imported">عملاء سهلي فقط</option></select><button disabled>طباعة / حفظ PDF</button><button>إغلاق</button><button id="reload">تحديث التقرير</button><small role="status"></small></nav><main>جارٍ تحميل التقرير…</main>';
+ root.innerHTML='<style>'+css+'</style><nav><select aria-label="المندوب"><option value="">اختر المندوب</option></select><select aria-label="نطاق التقرير"><option value="all">كل العملاء</option><option value="imported">عملاء سهلي فقط</option></select><button disabled>طباعة / حفظ PDF</button><button>إغلاق</button><button id="reload">تحديث التقرير</button><button hidden id="shareDebt">مشاركة كشف الديون</button><button hidden id="xlsDebt">تنزيل Excel</button><small role="status"></small></nav><main>جارٍ تحميل التقرير…</main>';
  const [rep,scope]=root.querySelectorAll('select'),[print,close]=root.querySelectorAll('button'),body=root.querySelector('main');
  const active=()=>dlg.open&&manager()&&token()===session;
  close.onclick=()=>dlg.close();dlg.showModal();
  const timer=setInterval(()=>{if(!active())dlg.close()},500);
  const reload=root.querySelector('#reload'),status=root.querySelector('small');
+ const share=root.querySelector('#shareDebt'),download=root.querySelector('#xlsDebt');
+ let fresh=false;
  let cycle,loaded=false,tierNow=-1,serial=0;
  const refresh=async()=>{
  if(!active())return;
@@ -115,20 +140,40 @@ async function openReport(question=''){
    const found=matches(question,data.reps);
    if(first&&found.length===1)rep.value=found[0].id;
    if(!first)rep.value=oldRep;
-   loaded=true;
+   fresh=loaded=true;
    status.textContent='آخر قراءة من الخادم '+new Date().toLocaleTimeString('ar-SA',{timeZone:'Asia/Riyadh'});
    function draw(reset,filter=-1){
      if(!active())return;
      tierNow=filter;
      const selected=data.reps.find(r=>String(r.id)===rep.value);
-     print.disabled=!selected;
+     print.disabled=!selected||!fresh;
+     share.hidden=download.hidden=!selected||filter!==6;
+     share.disabled=download.disabled=true;
      if(!selected){body.textContent='اختر المندوب لعرض تقرير المتابعة والتحصيل.';return}
      const all=data.customers.filter(c=>String(c.rep_id)===rep.value);
      if(reset)scope.value=all.some(c=>c.sahli_imported_at)?'imported':'all';
      body.innerHTML=report(selected,all,scope.value,filter);
-     print.textContent=filter<0?'طباعة / حفظ PDF':'طباعة التصنيف / حفظ PDF';
+     if(filter===6){
+       const snapshot=reviewData(selected,all,scope.value);
+       share.disabled=download.disabled=!fresh||!snapshot.rows.length;
+       const send=async native=>{
+         if(!active()||!fresh||tierNow!==6||selected.id!==rep.value||!snapshot.rows.length)return;
+         try{
+           const file=new File([reviewFile(snapshot)],'JMS-'+selected.name+'-'+JMSFollow.today()+'.xlsx',{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+           if(native&&navigator.share&&navigator.canShare?.({files:[file]})){
+             await navigator.share({files:[file],title:snapshot.title});return;
+           }
+           const link=document.createElement('a');
+           link.download=file.name;link.href=URL.createObjectURL(file);link.click();
+           setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+           if(native)status.textContent='المشاركة المباشرة غير متاحة. أرفق ملف Excel من التنزيلات.';
+         }catch(e){if(e.name!=='AbortError')alert('تعذر تجهيز الملف أو مشاركته. جرّب تنزيل Excel أو حفظ PDF.')}
+       };
+       share.onclick=()=>send(true);download.onclick=()=>send(false);
+     }
+     print.textContent=filter===6?'طباعة الديون / حفظ PDF':filter<0?'طباعة / حفظ PDF':'طباعة التصنيف / حفظ PDF';
      dlg.scrollTop=0;
-     if(filter>=0){
+     if(filter>=0&&filter!==6&&body.querySelector(".heading")){
        const current=body.querySelector('[data-tier="'+filter+'"]');
        current?.focus({preventScroll:true});
        const top=body.querySelector('.heading').getBoundingClientRect().top;
@@ -155,7 +200,7 @@ async function openReport(question=''){
    if(!active()||request!==serial)return;
    status.textContent='تعذر التحديث، البيانات قديمة';
    if(!loaded)body.textContent='تعذر تحميل التقرير. تحقق من الاتصال ثم اضغط تحديث التقرير.';
-   print.disabled=true;
+   fresh=false;share.disabled=download.disabled=print.disabled=true;
  }
  };
  reload.onclick=refresh;

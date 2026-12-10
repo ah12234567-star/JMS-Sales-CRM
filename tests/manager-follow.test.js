@@ -55,11 +55,11 @@ test('Othman purchase cards filter every row, including customers without debts'
  vm.runInNewContext(src('manager-follow.js').replace('window.JMSManagerReport=', 'window.report=report;window.JMSManagerReport='),ctx);
  const counts=[4,5,4,53,1],days=[30,60,90,91,null];
  const rows=counts.flatMap((n,i)=>Array.from({length:n},(_,j)=>({
-    name:'account-'+i+'-'+j,sahli_imported_at:'2026-12-10',debt_balance:j===0?900:0,
+    rep_id:'r',name:'account-'+i+'-'+j,sahli_imported_at:'2026-12-10',debt_balance:j===0?900:0,
     last_invoice_date:i===4?'':new Date(Date.parse(ctx.JMSFollow.today())-days[i]*86400000).toISOString().slice(0,10)
  })));
  rows.push({name:'outside scope'});
- const render=i=>ctx.window.report({name:'عثمان'},rows,'imported',i);
+ const render=i=>ctx.window.report({id:'r',name:'عثمان'},rows,'imported',i);
  counts.forEach((n,i)=>{
    const html=render(i);
    assert.equal((html.match(/<td>account-/g)||[]).length,n);
@@ -75,7 +75,7 @@ test('Othman purchase cards filter every row, including customers without debts'
    const html=render(filter);
    const actual=Array.from(html.matchAll(/<td>account-(\d)-/g),m=>Number(m[1]));
    assert.deepEqual(actual,counts.flatMap((n,i)=>Array(filter===6?1:n).fill(i)));
-   assert.equal(html.split('<tr class="group">').length-1,5);
+   if(filter===-1)assert.equal(html.split('<tr class="group">').length-1,5);
  }
  assert.ok(ctx.window.report({name:'عثمان'},rows,'all',4).includes('outside scope'));
  assert.ok(ctx.window.report({name:'عثمان'},[rows[0]],'all',3).includes('لا يوجد عملاء في هذا التصنيف'));
@@ -149,4 +149,16 @@ test('signed balances below the cutoff do not enter either total',()=>{
    if(raw&&Math.abs(raw)<500)assert.equal(saved.debt_zeroed_under_500_original,raw);
   }
  }
+});
+test('debt review print and workbook isolate the selected rep, scope and debtor rows',()=>{
+ const ctx={window:{}};
+ ctx.window=ctx;
+ for(const path of ['vendor/xlsx.full.min.js','sahli-follow.js','manager-follow.js'])vm.runInNewContext(src(path).replace('window.JMSManagerReport=', 'Object.assign(window,{report,reviewData,reviewFile});window.JMSManagerReport='),ctx);
+ const rep={name:'عثمان',id:'r'};
+ const rows=[{name:'Old',debt_balance:700},{name:'Current',account_code:'001',debt_balance:500,last_invoice_date:ctx.JMSFollow.today()},{name:'Other',rep_id:'x',debt_balance:900},{name:'Credit',advance_balance:600},{name:'Small',debt_balance:499},{name:'Outside',debt_balance:950,sahli_imported_at:null}].map(c=>({rep_id:'r',sahli_imported_at:'2026-01-01',...c}));
+ const html=ctx.report(rep,rows,'imported',6);
+ assert.match(html,/مراجعة الديون/);assert.doesNotMatch(html,/Other|Credit|Small|Outside|له رصيد/);
+ const x=ctx.XLSX,book=x.read(ctx.reviewFile(ctx.reviewData(rep,rows,'imported')),{type:'array'});
+ const sheet=book.Sheets[book.SheetNames[0]];
+ assert.equal(sheet.D2.v,1200);assert.equal(sheet.A4.v,'Current');assert.equal(sheet.B4.v,'001');assert.equal(sheet.A5.v,'Old');assert.equal(sheet.A6,undefined);
 });
