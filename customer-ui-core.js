@@ -47,6 +47,11 @@
     card.dataset.customerId=id;
     const existing=card.querySelector('.jms-customer-actions-v3');
     removeLegacyActions(card);
+    const customer=customerById(id);
+    if(customer?.sahli_imported_at&&!card.querySelector('.sahli-details')){
+      const info=document.createElement('div');info.className='sahli-details';
+      info.innerHTML=JMSFollow.details(customer);card.insertBefore(info,existing||null);
+    }
     if(existing)return;
     card.querySelector('.jms-customer-actions-v2')?.remove();
     const safe=esc(id),actions=document.createElement('div');

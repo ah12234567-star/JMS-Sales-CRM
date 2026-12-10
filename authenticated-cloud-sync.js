@@ -57,12 +57,21 @@
     if(busy||!navigator.onLine||!token())return false;const d=getDb();if(!d)return false;busy=true;
     try{const data={};for(const k of KEYS)data[k]=Array.isArray(d[k])?d[k]:[];const r=await fetch('/api/data-sync',{method:'POST',headers:headers(),body:JSON.stringify({data})});if(!r.ok)throw new Error(await r.text());return true}catch(e){console.warn('JMS authenticated cloud push failed',e);return false}finally{busy=false}
   }
+  async function pushAccounts(accounts){
+    if(!navigator.onLine||!token())return false;
+    for(let i=0;i<accounts.length;i+=150){
+      const customers=accounts.slice(i,i+150);
+      const response=await fetch('/api/data-sync',{method:'POST',headers:headers(),body:JSON.stringify({data:{customers}})});
+      if(!response.ok||(await response.json()).count?.customers!==customers.length)return false;
+    }
+    return true;
+  }
   async function sync(){const ok=await push();await pull();return ok}
   function schedule(){clearTimeout(timer);timer=setTimeout(sync,700)}
   function install(){
     for(const event of ['scroll','touchstart','touchmove','pointerdown','input'])window.addEventListener(event,()=>{lastInteraction=Date.now();},{passive:true});
     // Replace legacy browser-to-Supabase sync with authenticated same-origin APIs.
-    window.pushCloudData=push;window.pullCloudData=pull;window.JMSAuthenticatedCloud={version:VERSION,push,pull,sync};
+    window.pushCloudData=push;window.pullCloudData=pull;window.JMSAuthenticatedCloud={version:VERSION,push,pull,sync,pushAccounts};
     window.addEventListener('online',()=>setTimeout(sync,250));window.addEventListener('pageshow',()=>setTimeout(pull,500));
     document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')setTimeout(pull,300)});
     setInterval(pull,15000);setTimeout(pull,900);

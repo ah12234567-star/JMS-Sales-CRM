@@ -1,8 +1,8 @@
-const CACHE_NAME='jms-crm-app-v44-ready-goods-totals';
+const CACHE_NAME='jms-crm-app-v45-sahli-follow';
 const SHELL=[
   '/localization.js','/localization.css','/locales/ar.json','/locales/en.json',
   '/field-rounds.html','/field-rounds.js','/field-rounds.css','/field-rounds-entry.js',
-  '/','/index.html','/style.css','/manifest.json','/app.js','/config.js',
+  '/','/index.html','/style.css','/manifest.json','/app.js','/config.js','/sahli-follow.js',
   '/store','/store.html','/store.css','/store.js','/store-manifest.json','/store-admin.js',
   '/assets/store/bags.webp','/assets/store/tableware.webp','/assets/store/packaging.webp',
   '/assets/store/cleaning.webp','/assets/store/general.webp',

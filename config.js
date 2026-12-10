@@ -23,12 +23,12 @@ try {
     document.body.appendChild(s);
   }
   function loadUpdates(){
-    addScript('jms-authenticated-cloud-sync','authenticated-cloud-sync.js?v=20261124-sync-status');
+    addScript('jms-authenticated-cloud-sync','authenticated-cloud-sync.js?v=20261210');
     addScript('jms-routes-cloud-sync','routes-cloud-sync.js?v=20260829-core2-3a');
     addScript('jms-core-v2','jms-core-v2.js?v=20260829-core2-3a');
     addScript('jms-core-v2-workflows','jms-core-v2-workflows.js?v=20260829-core2-3a');
     addScript('jms-update-15-smart-import','smart-import-rep-conflicts.js?v=20260829-core2-3a');
-    addScript('jms-update-15b-smart-debt-import-v2','smart-debt-import-rep-conflicts-v2.js?v=20260829-core2-3a');
+    addScript('jms-update-15b-smart-debt-import-v2','smart-debt-import-rep-conflicts-v2.js?v=20261210');
     addScript('jms-update-15c-customer-phone-update-v2','smart-customer-phone-update-v2.js?v=20260829-core2-3a');
     addScript('jms-update-16-ai-route-fixes','update-16-ai-route-fixes.js?v=20260829-core2-3a');
     addScript('jms-update-17-factory-rep','update-17-factory-rep.js?v=20260829-core2-3a');

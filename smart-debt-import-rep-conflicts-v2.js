@@ -80,15 +80,122 @@
       try{
         if(ext==='xlsx'||ext==='xls'){
           if(!window.XLSX) throw new Error('مكتبة قراءة Excel غير محملة. حدث الصفحة وجرب مرة ثانية.');
-          const wb=XLSX.read(new Uint8Array(e.target.result),{type:'array'});
+          const wb=XLSX.read(new Uint8Array(e.target.result),{type:'array',cellNF:true});
           const sh=wb.Sheets[wb.SheetNames[0]];
-          cb(XLSX.utils.sheet_to_json(sh,{header:1,defval:''}), null);
+          const rows=XLSX.utils.sheet_to_json(sh,{header:1,defval:'',blankrows:true});
+          const range=XLSX.utils.decode_range(sh['!ref']);
+          rows.forEach((row,i)=>row.forEach((v,j)=>{
+            const cell=sh[XLSX.utils.encode_cell({r:i+range.s.r,c:j+range.s.c})];
+            if(typeof v==='number'&&/^0\d+$/.test(cell?.w))row[j]=cell.w;
+            if(wb.Workbook?.WBProps?.date1904&&typeof v==='number'&&cell?.t==='n'&&XLSX.SSF.is_date(cell.z||''))row[j]=v+1462;
+          }));
+          cb(rows,null);
         }else cb(csvRows(String(e.target.result||'')), null);
       }catch(err){ cb(null, err.message || String(err)); }
     };
     if(ext==='xlsx'||ext==='xls') reader.readAsArrayBuffer(file); else reader.readAsText(file,'UTF-8');
   }
 
+  const digits=v=>clean(v).replace(/[٠-٩۰-۹]/g,c=>String(c.charCodeAt(0)%16)).replace(/[\u200e\u200f\u061c]/g,'');
+  function amount(v,required=false){
+    let s=digits(v).replace(/ريال|ر\.س|SAR|\s/gi,'').replace(/٫/g,'.').replace(/٬/g,',');
+    if(!s||s==='-'||s==='—'){if(required)throw Error('الرصيد فارغ');return null}
+    s=s.replace(/^\((.*)\)$/,'-$1');
+    if(!/^[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(s))throw Error('مبلغ غير واضح');
+    return Number(s.replace(/,/g,''));
+  }
+  function dateCell(v){
+    let s=digits(v).split(/[T ]/)[0];
+    if(!s||/^(0|-|—)$/.test(s))return '';
+    if(/^\d{5}(\.\d+)?$/.test(s))s=new Date((Math.floor(+s)-25569)*86400000).toISOString().slice(0,10);
+    const parts=s.split(/[.\/-]/);
+    if(parts.length!==3||parts.some(x=>!/^\d+$/.test(x)))throw Error('تاريخ غير واضح');
+    if(parts[0].length!==4)parts.reverse();
+    const [y,m,d]=parts.map(Number);if(![2,4].includes(parts[0].length))throw Error('راجع السنة');
+    const iso=new Date(Date.UTC(y<100?2000+y:y,m-1,d)).toISOString().slice(0,10);
+    if(iso < '1901-01-01'||iso>JMSFollow.today()||+iso.slice(5,7)!==m||+iso.slice(8)!==d)throw Error('راجع التاريخ الميلادي');
+    return iso;
+  }
+  const fields=[
+    ['رقم الحساب','رمز الحساب','كود الحساب','رقم العميل','الرمز','كود العميل','account_code','account number'],
+    ['اسم الحساب','اسم العميل','الاسم','العميل','customer name','name'],
+    ['الرصيد','الرصيد الحالي','رصيد الحساب','balance','debt_balance'],
+    ['تاريخ آخر فاتورة','تاريخ آخر فاتوره مبيعات','last_invoice_date'],
+    ['قيمة آخر فاتورة','مبلغ آخر فاتورة','last_invoice_amount'],
+    ['تاريخ آخر دفعة','تاريخ آخر سداد','تاريخ آخر دفع','last_payment_date'],
+    ['قيمة آخر دفعة','مبلغ آخر دفعة','قيمة آخر سداد','مبلغ آخر سداد','last_payment_amount']
+  ];
+  function sahliRows(rows){
+    const indexes=row=>fields.map(group=>row.reduce((a,h,i)=>group.some(k=>headerNorm(k)===headerNorm(h))?[...a,i]:a,[]));
+    const start=rows.findIndex(row=>indexes(row).slice(3).some(a=>a.length));
+    if(start<0)return null;
+    const cols=indexes(rows[start]);
+    cols.forEach((a,i)=>{if(a.length>1||(!a.length&&i!==1))throw Error('عمود مفقود أو مكرر — '+fields[i][0])});
+    const read=row=>cols.map(a=>row[a[0]]);
+    const accounts=new Map();
+    for(const c of store().customers||[]){
+      for(const key of new Set([c.account_code,c.erp_code,c.customer_code,c.code].map(digits).filter(Boolean))){
+        accounts.set(key,accounts.has(key)?null:c);
+      }
+    }
+    const seen=new Set(),duplicate=new Set(),plan=[];
+    rows.slice(start+1).forEach((row,i)=>{
+      const [raw,name,b,id,iv,pd,pv]=read(row),code=digits(raw);
+      if(!code&&!clean(name)&&!clean(b))return;
+      const c=accounts.get(code);
+      const item={code,name:clean(name),c,line:start+i+2};
+      plan.push(item);
+      if(!c){item.error=c===null?'رمز مكرر بالنظام':'لا توجد مطابقة برقم الحساب';return}
+      if(seen.has(c))duplicate.add(c);
+      seen.add(c);
+      try{
+        item.balance=amount(b,true);
+        item.patch={last_invoice_date:dateCell(id),last_invoice_amount:amount(iv),last_payment_date:dateCell(pd),last_payment_amount:amount(pv)};
+        for(const k of ['invoice','payment']){
+          if(!item.patch['last_'+k+'_date']&&item.patch['last_'+k+'_amount'])throw Error('مبلغ بدون تاريخ');
+        }
+      }catch(e){item.error=e.message}
+    });
+    for(const item of plan)if(duplicate.has(item.c))item.error='حساب مكرر بالملف';
+    return plan;
+  }
+  function preview(plan,file,result){
+    const valid=plan.filter(x=>!x.error);
+    const box=document.getElementById('debtImportConflicts');
+    result.textContent='جاهز للتحديث '+valid.length+' | مستبعد '+(plan.length-valid.length)+' | لا يتم نقل العملاء أو إضافة زيارات ميدانية';
+    const money=JMSFollow.cash;
+    box.innerHTML='<div style="overflow:auto;max-height:42vh"><table style="white-space:nowrap;width:max-content"><thead><tr>'+['الصف','الحساب','اسم الملف','العميل بالنظام','المندوب','الرصيد','المديونية','آخر فاتورة','قيمتها','آخر دفعة','قيمتها','التصنيف / الملاحظة'].map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+plan.map(x=>{
+      const p=x.patch||{};
+      return '<tr style="background:'+(x.error?'#fff1ed':'#f0fdfa')+'">'+[x.line,x.code,x.name,x.c?.name,x.c&&repNameById(x.c.rep_id),money(x.balance),x.error?'—':money(x.balance>=500?x.balance:0),p.last_invoice_date,money(p.last_invoice_amount),p.last_payment_date,money(p.last_payment_amount),x.error||JMSFollow.status(p).label].map(v=>'<td style="padding:7px">'+esc(v)+'</td>').join('')+'</tr>';
+    }).join('')+'</tbody></table></div>';
+    if(!valid.length)return;
+    const btn=document.createElement('button');
+    btn.className='primary';btn.textContent='اعتماد تحديث '+valid.length+' حساب';
+    box.prepend(btn);
+    btn.onclick=async()=>{
+      if(!canUse()||document.getElementById('smartDebtImportFile').files[0]!==file||valid.some(x=>!store().customers.includes(x.c)))return alert('أعد المعاينة قبل الاعتماد');
+      btn.disabled=true;
+      const backup=valid.map(x=>({...x.c}));
+      try{
+        for(const {c,balance,patch} of valid){
+          const credit=balance<0?-balance:0;
+          applyDebt(c,{balance:Math.max(balance,0),aging:{d30:0,d60:0,d90:0,d120:0,d150:0,over150:0}},false);
+          Object.assign(c,patch,{sahli_imported_at:c.updated_at,advance_balance:credit});
+          if(credit){c.account_balance_type='advance';c.debt_age_bucket='advance';c.debt_age_label='رصيد دائن / دفعة مقدمة'}
+        }
+        save();
+      }catch(e){
+        valid.forEach(({c},i)=>{for(const key of Object.keys(c))delete c[key];Object.assign(c,backup[i])});
+        result.textContent='فشل الحفظ المحلي، أعد المعاينة';return;
+      }
+      box.innerHTML='';
+      result.textContent='تم الحفظ على الجهاز، جارٍ التحقق من المزامنة';
+      window.renderCustomers?.();
+      let synced=false;
+      try{synced=await window.JMSAuthenticatedCloud?.pushAccounts(valid.map(x=>x.c))}catch{}
+      result.textContent='تم تحديث '+valid.length+' حساب · استبعاد '+(plan.length-valid.length)+(synced?' · تمت المزامنة':' · لم تتأكد مزامنة جميع الحسابات، أعد الاستيراد عند توفر الاتصال');
+    };
+  }
   function hasAny(text, words){ const n=headerNorm(text); return words.some(w=>n.includes(headerNorm(w))); }
   function headerScore(row){
     const cells=(row||[]).map(x=>String(x??'')); let score=0;
@@ -254,8 +361,8 @@
     const body=document.getElementById('modalBody')||window.modalBody;
     const m=document.getElementById('modal')||window.modal;
     if(!body || !m) return alert('تعذر فتح نافذة الاستيراد');
-    body.innerHTML=`<h2 data-i18n="ui_b96de0c777cd">استيراد الديون الذكي V2</h2>
-      <div class="import-help" data-i18n="ui_0fc339fde570">اختر المندوب قبل رفع ملف الديون. إذا كان العميل موجودًا عند مندوب آخر سيظهر كتعارض واضح للمراجعة بدل ما تختلط البيانات.</div>
+    body.innerHTML=`<h2>استيراد الديون ومتابعة العملاء</h2>
+      <div class="import-help">لتقرير عمر آخر الدفعات من سهلي، ارفع الملف ثم راجع المعاينة. المطابقة برقم الحساب مع الاحتفاظ بالمندوب الحالي. أقل من 500 ريال يُحسب صفرًا. خيارات المندوب أدناه خاصة بملفات أعمار الديون التقليدية فقط.</div>
       <div class="form-grid two">
         <label><span data-i18n="ui_3079c035153d">ربط الديون على المندوب
           </span><select id="debtImportTargetRep"><option value="file" data-i18n="ui_a7fb561bf572">حسب الملف / مندوب الحساب</option>${repOptions}</select>
@@ -270,7 +377,7 @@
           </span><input id="smartDebtImportFile" type="file" accept=".xlsx,.xls,.csv">
         </label>
       </div>
-      <div class="import-actions"><button class="import" onclick="runSmartDebtImportV2()" data-i18n="ui_27278cb8089f">استيراد الديون الآن</button></div>
+      <div class="import-actions"><button class="import" onclick="runSmartDebtImportV2()" >قراءة الملف ومعاينة تقرير سهلي</button></div>
       <div id="debtImportResult" class="import-result" data-i18n="ui_42a0d57c778b">لم يتم الاستيراد بعد.</div>
       <div id="debtImportConflicts"></div>`;
     m.classList.remove('hidden');
@@ -278,10 +385,19 @@
   window.runSmartDebtImportV2=function(){
     const file=document.getElementById('smartDebtImportFile')?.files?.[0] || document.getElementById('debtImportFile')?.files?.[0];
     const result=document.getElementById('debtImportResult');
-    if(!file) return alert('اختر ملف الديون أولاً');
+    if(!canUse()||!file) return alert('اختر ملف الديون أولاً');
     if(result) (window.JMSI18n?.setText || ((el,text)=>el.textContent=text))(result,'جاري قراءة الملف وفهم صف العناوين...');
     readFileRows(file,(rows,err)=>{
       if(err){ if(result) result.textContent='خطأ: '+err; return; }
+      if(!canUse())return;
+      document.getElementById('debtImportConflicts').innerHTML='';
+      try{
+        const plan=sahliRows(rows);
+        if(plan)return preview(plan,file,result);
+        if(rows.slice(0,30).some(row=>row.some(h=>/فاتور|دفع|سداد|payment|invoice/i.test(String(h)))) || !confirm('لم يتم اكتشاف تقرير سهلي. هل تريد تنفيذ استيراد أعمار الديون التقليدي الآن؟')){
+          result.textContent='تحقق من أعمدة تاريخ وقيمة آخر فاتورة وآخر دفعة ورقم الحساب والرصيد';return;
+        }
+      }catch(e){result.textContent=e.message;return}
       const parsed=normalizeRowsFromSheet(rows);
       if(!parsed.items.length){ if(result) (window.JMSI18n?.setText || ((el,text)=>el.textContent=text))(result,'لم أستطع قراءة أي عميل من الملف. تأكد أن الملف يحتوي أعمدة الاسم/الرصيد أو الرمز/الرصيد.'); return; }
       const out=processItems(parsed.items);

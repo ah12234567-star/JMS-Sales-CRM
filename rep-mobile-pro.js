@@ -63,11 +63,13 @@
   function customerList() {
     const source = typeof allowedCustomers === 'function' ? allowedCustomers() : (db.customers || []);
     const query = String(document.getElementById('customerSearch')?.value || '').trim().toLowerCase();
-    return source.filter(c => !query || [c.name,c.phone,c.city,c.district,c.location,c.account_code].join(' ').toLowerCase().includes(query));
+    const filter=document.getElementById("purchaseTier")?.value;
+    return source.filter(c=>!filter||String(JMSFollow.tier(JMSFollow.age(c.last_invoice_date)))===filter).filter(c => !query || [c.name,c.phone,c.city,c.district,c.location,c.account_code].join(' ').toLowerCase().includes(query));
   }
 
   function visitInfo(customer) {
     const date = typeof lastVisit === 'function' ? lastVisit(customer.id) : '';
+    if(customer.sahli_imported_at)return {...JMSFollow.status(customer),date:[date,customer.last_invoice_date].filter(Boolean).sort().pop()||'—'};
     const days = typeof daysFrom === 'function' ? daysFrom(date) : 999;
     if (!date) return { date:'لم تتم', label:'يحتاج زيارة', late:true };
     if (days >= 30) return { date, label:`متأخر ${days} يوم`, late:true };
@@ -100,7 +102,8 @@
     return `<article class="customer-card rep-pro-card" data-customer-id="${safeId}">
       <div class="rep-pro-head"><div class="rep-pro-title"><h3>${safeName}</h3><p>${esc(place || 'جدة')}${code}${phone ? ` · ${esc(phone)}` : ''}</p></div><span class="rep-pro-status ${info.late?'':'ok'}">${esc(info.label)}</span></div>
       <div class="rep-pro-metrics">
-        <div class="rep-pro-metric"><b>${esc(info.date)}</b><span data-i18n="ui_f9fd43b0460f">آخر زيارة</span></div>
+        ${JMSFollow.details(customer)}
+        <div class="rep-pro-metric"><b>${esc(info.date)}</b><span>${customer.sahli_imported_at?JMSFollow.t('آخر متابعة','Last contact'):JMSFollow.t('آخر زيارة','Last visit')}</span></div>
         <div class="rep-pro-metric"><b>${esc(customer.next_date || 'غير محدد')}</b><span data-i18n="ui_7b0ae93ece0a">الموعد القادم</span></div>
         <div class="rep-pro-metric"><b>${debt ? esc(typeof money==='function' ? money(debt) : debt) : 'لا يوجد'}</b><span data-i18n="ui_8ef13d3ef3ca">المديونية</span></div>
       </div>
@@ -166,6 +169,13 @@
       search.placeholder = 'ابحث باسم العميل أو كود الحساب أو الجوال';
       search.addEventListener('input', renderRepCustomers);
     }
+    if(search&&!document.getElementById('purchaseTier')){
+      const select=document.createElement('select');
+      select.id='purchaseTier';select.style.cssText='width:100%;margin:8px 0;padding:10px;border-radius:10px';
+      select.add(new Option(JMSFollow.t('كل العملاء حسب آخر شراء','All purchase statuses'),''));
+      JMSFollow.labels().forEach((label,i)=>select.add(new Option(label,String(i))));
+      select.onchange=renderRepCustomers;search.after(select);
+    }
     renderRepCustomers();
     const grid = document.getElementById('customersGrid');
     if (grid && !observer) {
@@ -177,6 +187,8 @@
     }
   }
 
+  let currentDay=JMSFollow.today();
+  setInterval(()=>{if(currentDay!==JMSFollow.today()){currentDay=JMSFollow.today();if(isRep())renderRepCustomers()}},60000);
   document.addEventListener('DOMContentLoaded', () => setTimeout(activate, 900));
   window.addEventListener('load', () => { setTimeout(activate, 1800); setTimeout(activate, 4200); });
   document.addEventListener('click', event => { if (event.target.closest('.nav[data-page="customers"]')) setTimeout(activate, 120); });
