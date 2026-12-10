@@ -99,3 +99,22 @@ test('overpayment and prior credit remain on customer side',()=>{
  assert.equal(f.recordPayment(c,-10),false);
  assert.equal(f.balance(c).credit,250);
 });
+test('customer sync keeps imported dates on a stale upload and accepts a new import',async()=>{
+ let saved;
+ const prior={id:'r1',name:'R',rep_id:'rep',debt_balance:650,sahli_imported_at:'2026-12-10T09:00:00Z',last_invoice_date:'2026-11-23',last_payment_date:'2026-12-06'};
+ const ctx={console,readBody:req=>req.body,authFromRequest:()=>({role:'admin'}),json:(_,code,body)=>({code,body}),supabase:async(path,opts)=>{
+   if(opts?.method==='POST'){saved=JSON.parse(opts.body)[0].data;return []}
+   if(path.startsWith('jms_customers'))return [{id:'r1',data:prior}];
+   return [];
+ }};
+ vm.runInNewContext(src('api/data-sync.js').replace(/^import .*$/gm,'').replace('export default ',''),ctx);
+ const send=c=>ctx.handler({method:'POST',body:{data:{customers:[c]}}},{});
+ await send({id:'r1',name:'R',rep_id:'rep',phone:'new',debt_balance:0});
+ assert.equal(saved.last_invoice_date,prior.last_invoice_date);
+ assert.equal(saved.last_payment_date,prior.last_payment_date);
+ assert.equal(saved.sahli_imported_at,prior.sahli_imported_at);
+ assert.equal(saved.debt_balance,650);
+ assert.equal(saved.phone,'new');
+ await send({...prior,last_invoice_date:'2026-12-10',sahli_imported_at:'2026-12-10T11:00:00Z'});
+ assert.equal(saved.last_invoice_date,'2026-12-10');
+});

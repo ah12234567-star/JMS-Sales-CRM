@@ -141,11 +141,36 @@ export default async function handler(req,res){
       for(const [key,table] of Object.entries(TABLES)){
         const source=Array.isArray(data[key])?data[key]:[];
         if(!source.length){result[key]=0;continue;}
-        const linked=key==='customers'?new Set((await supabase('jms_customers?select=id&or=(data->>jms_duplicate_of.not.is.null,data->>deleted_at.not.is.null)')).map(row=>String(row.id))):new Set();
-        const normalized=source.filter(x=>!linked.has(String(x?.id))).map(x=>{
+        // Older sessions send whole customer lists. Preserve the last reviewed
+        // Sahli snapshot when saving unrelated changes from those sessions.
+        const existingCustomers=new Map();
+        if(key==='customers'){
+          const existing=await supabase('jms_customers?select=id,data');
+          for(const row of existing)existingCustomers.set(String(row.id),row.data);
+        }
+        const normalized=source.filter(x=>{
+          const old=existingCustomers.get(String(x?.id));
+          return !old?.jms_duplicate_of&&!old?.deleted_at&&(!old||ownedBy(auth,old));
+        }).map(x=>{
           const mapped={...x,rep_id:repFromKeys(x,resolve)||clean(x?.rep_id)};
 
           if(key==='customers'){
+            const prior=existingCustomers.get(String(x.id));
+            if(prior?.sahli_imported_at){
+              const previous=Date.parse(prior.sahli_imported_at);
+              const incoming=Date.parse(mapped.sahli_imported_at);
+              if(!Number.isFinite(incoming)||incoming<previous||auth.role!=='admin'){
+                for(const field of ['sahli_imported_at','last_invoice_date','last_invoice_amount','last_payment_date','last_payment_amount']){
+                  if(field in prior)mapped[field]=prior[field];
+                }
+              }
+              if(!Number.isFinite(incoming)||incoming<previous){
+                for(const field of Object.keys(prior)){
+                  if(/^(debt_|aging_|advance_balance$|account_balance_type$|account_code$)/.test(field))mapped[field]=prior[field];
+                }
+                if(!(Date.parse(mapped.updated_at)>Date.parse(prior.updated_at)))mapped.updated_at=prior.updated_at;
+              }
+            }
             delete mapped.jms_duplicate_of;
             delete mapped.deleted_at;
           }
