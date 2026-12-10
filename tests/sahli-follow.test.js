@@ -26,4 +26,13 @@ test('Sahli workbook preview, account matching, limits, and payment dates',async
  assert.equal(ctx.db.visits.length,0);
  assert.deepEqual([0,30,31,60,61,90,91,null].map(ctx.JMSFollow.tier),[0,0,1,1,2,2,3,4]);
  assert.match(ctx.JMSFollow.details(customers[0]),/2025-04-15/);
+ const sheet=x.utils.aoa_to_sheet([rows[0],rows[1].slice(1),rows[2].slice(1),['المجموع',0,0,999],[0]]);
+ wb.Sheets.Sheet1=sheet;
+ customers[0].name='A';customers[1].name='A';customers[1].rep_id='rep-b';
+ nodes.debtImportTargetRep={value:'rep-a'};
+ ctx.runSmartDebtImportV2();
+ assert.match(nodes.debtImportResult.textContent,/جاهز للتحديث 1 .*مستبعد 0/);
+ customers[1].rep_id='rep-a';
+ ctx.runSmartDebtImportV2();
+ assert.match(nodes.debtImportResult.textContent,/جاهز للتحديث 0 .*مستبعد 1/);
 });

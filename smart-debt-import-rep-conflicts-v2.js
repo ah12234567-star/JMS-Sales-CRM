@@ -130,10 +130,21 @@
     const start=rows.findIndex(row=>indexes(row).slice(3).some(a=>a.length));
     if(start<0)return null;
     const cols=indexes(rows[start]);
-    cols.forEach((a,i)=>{if(a.length>1||(!a.length&&i!==1))throw Error('عمود مفقود أو مكرر — '+fields[i][0])});
+    cols.forEach((a,i)=>{if(a.length>1||(!a.length&&i>=2))throw Error('عمود مفقود أو مكرر — '+fields[i][0])});
+    const byName=!cols[0].length;
+    const rep=document.getElementById('debtImportTargetRep')?.value;
+    if(byName&&!cols[1].length)throw Error('يلزم رقم الحساب أو اسم العميل');
+    if(byName&&(!rep||rep==='file'))throw Error('الملف بدون رقم حساب. اختر المندوب ثم أعد المعاينة للمطابقة بالاسم الكامل ضمن عملائه فقط.');
+    const exact=v=>clean(v).normalize('NFC').replace(/[\u200e\u200f\u061c]/g,'').replace(/\s+/g,' ').trim();
     const read=row=>cols.map(a=>row[a[0]]);
     const accounts=new Map();
     for(const c of store().customers||[]){
+      if(byName){
+        if(String(c.rep_id)!==rep)continue;
+        const key=exact(c.name);
+        if(key)accounts.set(key,accounts.has(key)?null:c);
+        continue;
+      }
       for(const key of new Set([c.account_code,c.erp_code,c.customer_code,c.code].map(digits).filter(Boolean))){
         accounts.set(key,accounts.has(key)?null:c);
       }
@@ -141,11 +152,12 @@
     const seen=new Set(),duplicate=new Set(),plan=[];
     rows.slice(start+1).forEach((row,i)=>{
       const [raw,name,b,id,iv,pd,pv]=read(row),code=digits(raw);
-      if(!code&&!clean(name)&&!clean(b))return;
-      const c=accounts.get(code);
+      if(!clean(b)&&(!code||code==='0')&&(!clean(name)||name===0))return;
+      if(!code&&(!exact(name)||/^(المجموع|الإجمالي|الاجمالي|المجموع الكلي|total|grand total)$/i.test(exact(name))))return;
+      const c=accounts.get(byName?exact(name):code);
       const item={code,name:clean(name),c,line:start+i+2};
       plan.push(item);
-      if(!c){item.error=c===null?'رمز مكرر بالنظام':'لا توجد مطابقة برقم الحساب';return}
+      if(!c){item.error=c===null?'أكثر من مطابقة بالنظام':byName?'لا يوجد اسم مطابق لدى المندوب':'لا توجد مطابقة برقم الحساب';return}
       if(seen.has(c))duplicate.add(c);
       seen.add(c);
       try{
@@ -160,6 +172,8 @@
     return plan;
   }
   function preview(plan,file,result){
+    const target=document.getElementById('debtImportTargetRep');
+    const selected=target?.value;
     const valid=plan.filter(x=>!x.error);
     const box=document.getElementById('debtImportConflicts');
     result.textContent='جاهز للتحديث '+valid.length+' | مستبعد '+(plan.length-valid.length)+' | لا يتم نقل العملاء أو إضافة زيارات ميدانية';
@@ -173,7 +187,7 @@
     btn.className='primary';btn.textContent='اعتماد تحديث '+valid.length+' حساب';
     box.prepend(btn);
     btn.onclick=async()=>{
-      if(!canUse()||document.getElementById('smartDebtImportFile').files[0]!==file||valid.some(x=>!store().customers.includes(x.c)))return alert('أعد المعاينة قبل الاعتماد');
+      if(!canUse()||target?.value!==selected||document.getElementById('smartDebtImportFile').files[0]!==file||valid.some(x=>!store().customers.includes(x.c)))return alert('أعد المعاينة قبل الاعتماد');
       btn.disabled=true;
       const backup=valid.map(x=>({...x.c}));
       try{
@@ -362,7 +376,7 @@
     const m=document.getElementById('modal')||window.modal;
     if(!body || !m) return alert('تعذر فتح نافذة الاستيراد');
     body.innerHTML=`<h2>استيراد الديون ومتابعة العملاء</h2>
-      <div class="import-help">لتقرير عمر آخر الدفعات من سهلي، ارفع الملف ثم راجع المعاينة. المطابقة برقم الحساب مع الاحتفاظ بالمندوب الحالي. أقل من 500 ريال يُحسب صفرًا. خيارات المندوب أدناه خاصة بملفات أعمار الديون التقليدية فقط.</div>
+      <div class="import-help">لتقرير عمر آخر الدفعات من سهلي، ارفع الملف ثم راجع المعاينة. إذا لم يوجد رقم حساب، اختر المندوب لمطابقة الاسم الكامل ضمن عملائه فقط. لن يُنقل أو يُضاف أي عميل في تقرير سهلي. أقل من 500 ريال يُحسب صفرًا.</div>
       <div class="form-grid two">
         <label><span data-i18n="ui_3079c035153d">ربط الديون على المندوب
           </span><select id="debtImportTargetRep"><option value="file" data-i18n="ui_a7fb561bf572">حسب الملف / مندوب الحساب</option>${repOptions}</select>
