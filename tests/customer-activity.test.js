@@ -18,3 +18,22 @@ test('customer badges use invoice history even without field visits',()=>{
  assert.equal(f.contact({last_invoice_date:'2026-12-02'},'2026-07-01'),'2026-12-02');
  assert.equal(f.contact({last_invoice_date:'2026-12-02'},'2026-12-04'),'2026-12-04');
 });
+test('invoice date informs alerts and date ranges without creating field visits',()=>{
+ const db={customers:[{id:'a',last_invoice_date:'2026-01-20',last_payment_date:'2026-02-15'},{id:'b',last_payment_date:'2026-02-15'},{id:'c',last_invoice_date:'2026-02-30'}],visits:[{customer_id:'a',date:'2026-01-01'}]};
+ const ctx={db,window:{}};
+ vm.runInNewContext(readFileSync('sahli-follow.js','utf8'),ctx);
+ ctx.JMSFollow=ctx.window.JMSFollow;
+ const app=readFileSync('app.js','utf8');
+ vm.runInNewContext(app.slice(app.indexOf('function lastVisit(cid)'),app.indexOf('\n}',app.indexOf('function includeInvoiceContacts'))+2),ctx);
+ assert.equal(ctx.lastVisit('a'),'2026-01-20');
+ assert.equal(ctx.lastVisit('b'),'');
+ assert.equal(ctx.lastVisit('c'),'');
+ const ids=new Set();
+ ctx.includeInvoiceContacts(ids,db.customers,'2026-02-01','2026-02-28');
+ assert.equal(ids.size,0);
+ ctx.includeInvoiceContacts(ids,db.customers,'2026-01-20','2026-01-20');
+ assert.deepEqual([...ids],['a']);
+ assert.equal(db.visits.length,1);
+ db.visits[0].date='2026-02-10';
+ assert.equal(ctx.lastVisit('a'),'2026-02-10');
+});

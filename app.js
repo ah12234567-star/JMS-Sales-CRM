@@ -266,7 +266,22 @@ window.addEventListener('pageshow',()=>{if(currentUser&&!document.querySelector(
 function renderAll(){if(!requireLogin()) return; renderStats();renderCustomers();renderSelects();if(typeof renderVisitFilters==='function')renderVisitFilters();if(typeof renderVisits==='function')renderVisits();if(typeof renderQuotes==='function')renderQuotes();if(typeof renderVisitNotes==='function')renderVisitNotes();renderOrders();renderRoutes();renderAlerts();renderUsers();calc();if(typeof renderJmsAI==='function')renderJmsAI()}
 function repName(id){return db.reps.find(r=>r.id===id)?.name||'-'}
 function customerName(id){return db.customers.find(c=>c.id===id)?.name||'-'}
-function lastVisit(cid){return db.visits.filter(v=>v.customer_id===cid).sort((a,b)=>b.date.localeCompare(a.date))[0]?.date||''}
+function lastVisit(cid){
+  const c=(db.customers||[]).find(x=>x.id===cid);
+  let date=JMSFollow.contact(c,c?.last_visit);
+  for(const v of db.visits||[]){
+    if(v.customer_id!==cid)continue;
+    const field=JMSFollow.contact(null,v.date||v.checkin_at);
+    if(field>date)date=field;
+  }
+  return date;
+}
+function includeInvoiceContacts(ids,customers,from,to){
+  for(const c of customers){
+    const d=JMSFollow.contact(c,'');
+    if(d&&(!from||d>=from)&&(!to||d<=to))ids.add(c.id);
+  }
+}
 function daysFrom(d){return d?Math.floor((new Date(today())-new Date(d))/86400000):999}
 function customerState(c){let d=daysFrom(lastVisit(c.id));if(d>=30)return ['متأخر '+d+' يوم','late'];if(d>=20)return ['قريب '+d+' يوم','warn'];return ['منتظم','ok']}
 function monthOrders(){return allowedOrders().filter(o=>String(o.date).startsWith(month()))}
@@ -409,6 +424,7 @@ function renderVisits(){
   const cs=visitScopeCustomers(repId);
   const vs=visitsInPeriod();
   const visitedIds=new Set(vs.map(v=>v.customer_id));
+  includeInvoiceContacts(visitedIds,cs,visitFrom.value,visitTo.value);
   const notVisited=cs.filter(c=>!visitedIds.has(c.id));
   const late30=cs.filter(c=>daysFrom(lastVisit(c.id))>=30);
 
@@ -3343,6 +3359,7 @@ function convertQuoteToOrder(qid){
     let customerScope = typeof allowedCustomers === 'function' ? allowedCustomers() : db.customers;
     if(rep && rep !== 'all') customerScope=customerScope.filter(c=>c.rep_id===rep);
     const visited=new Set(list.map(v=>v.customer_id).filter(Boolean));
+    includeInvoiceContacts(visited,customerScope,startDate(),endDate());
     const notVisited=customerScope.filter(c=>!visited.has(c.id));
     const late30=customerScope.filter(c=>typeof daysFrom === 'function' && daysFrom(typeof lastVisit === 'function' ? lastVisit(c.id) : c.last_visit)>=30);
 
@@ -3363,7 +3380,7 @@ function convertQuoteToOrder(qid){
     return customers;
   }
   function customerReportCard(c,latestVisit){
-    const visitDate=latestVisit?.date || (typeof lastVisit === 'function' ? lastVisit(c.id) : c.last_visit) || '';
+    const visitDate=JMSFollow.contact(c,latestVisit?.date)||lastVisit(c.id);
     const delay=typeof daysFrom === 'function' ? daysFrom(visitDate) : '-';
     return `<div class="late-line">
       <b>${esc(c.name||'-')}</b><br>
@@ -3382,6 +3399,7 @@ function convertQuoteToOrder(qid){
     const latestByCustomer=new Map();
     list.forEach(v=>{ if(v.customer_id && !latestByCustomer.has(v.customer_id)) latestByCustomer.set(v.customer_id,v); });
     const visitedIds=new Set(latestByCustomer.keys());
+    includeInvoiceContacts(visitedIds,customers,startDate(),endDate());
     const type=document.getElementById('visitReportType')?.value || 'visited';
     let rows=[];
     let title='العملاء الذين تمت زيارتهم';
@@ -4026,9 +4044,8 @@ function jmsAiAnswer(q){
   if(q.includes('30') || q.includes('لم تتم') || q.includes('مازار') || q.includes('لم يزر')){
     const cutoff=new Date(); cutoff.setDate(cutoff.getDate()-30);
     const rows=db.customers.filter(c=>{
-      const last=db.visits.filter(v=>v.customer_id===c.id).sort((a,b)=>String(b.date||b.checkin_at||'').localeCompare(String(a.date||a.checkin_at||'')))[0];
-      if(!last)return true;
-      return new Date(last.date||last.checkin_at)<cutoff;
+      const date=lastVisit(c.id);
+      return !date||new Date(date)<cutoff;
     }).slice(0,30);
     return rows.length?'عملاء لم تتم زيارتهم منذ 30 يوم:\n'+rows.map((c,i)=>`${i+1}. ${c.name} - ${c.phone||'لا يوجد جوال'} - ${jmsAiRepName(c.rep_id)}`).join('\n'):'لا يوجد عملاء متأخرين عن الزيارة.';
   }
@@ -4077,10 +4094,7 @@ function jmsAiScoreCustomer(c){
   return (orders*5)+(quotes*3)+(visits*1)+(debt>0?2:0);
 }
 
-function jmsAiLastVisitDate(c){
-  const v=(db.visits||[]).filter(x=>x.customer_id===c.id).sort((a,b)=>String(b.date||b.checkin_at||'').localeCompare(String(a.date||a.checkin_at||'')))[0];
-  return v ? String(v.date||v.checkin_at||'').slice(0,10) : '';
-}
+function jmsAiLastVisitDate(c){return lastVisit(c.id);}
 
 function jmsAiDaysSince(dateStr){
   if(!dateStr)return 9999;
@@ -4489,7 +4503,7 @@ askJmsAI = async function(q){
   const custName = id => (window.db?.customers||[]).find(c=>c.id===id)?.name || '-';
   const phoneDigits = c => String(c?.phone||c?.mobile||'').replace(/\D/g,'');
   const normalizedPhone = c => {let p=phoneDigits(c); if(!p) return ''; return p.startsWith('966')?p:('966'+p.replace(/^0/,''));};
-  const lastVisitDate = id => (window.db?.visits||[]).filter(v=>v.customer_id===id).sort((a,b)=>String(b.date).localeCompare(String(a.date)))[0]?.date || '';
+  const lastVisitDate = id => lastVisit(id);
   const daysFromDate = d => d?Math.max(0,Math.floor((new Date(todayStr())-new Date(d))/86400000)):999;
   const customerOrders = id => (window.db?.orders||[]).filter(o=>o.customer_id===id);
   const customerCollections = id => (window.db?.collections||[]).filter(x=>x.customer_id===id);
@@ -4660,9 +4674,7 @@ askJmsAI = async function(q){
     db.aiReports ||= [];
     db.aiRadarSettings ||= {cities:['جدة','مكة','الطائف','الرياض'],industries:['مطاعم وكوفيهات','مصانع غذائية','متاجر إلكترونية','مصانع مياه وتمور','شركات شحن وتغليف']};
   }
-  function lastVisitDate(customerId){
-    return (db.visits||[]).filter(v=>v.customer_id===customerId).sort((a,b)=>String(b.date||b.checkin_at||'').localeCompare(String(a.date||a.checkin_at||'')))[0]?.date || '';
-  }
+  function lastVisitDate(customerId){return lastVisit(customerId);}
   function daysSince(d){ if(!d) return 9999; const x=new Date(d); if(isNaN(x)) return 9999; return Math.max(0,Math.floor((new Date(tdy())-x)/86400000)); }
   function customerOrders(customerId){return (db.orders||[]).filter(o=>o.customer_id===customerId);}
   function customerQuotes(customerId){return (db.quotes||[]).filter(q=>q.customer_id===customerId);}
@@ -5276,7 +5288,7 @@ askJmsAI = async function(q){
   function isManager(){ return currentUser && (currentUser.role==='admin' || currentUser.role==='sales'); }
   function repLabel(id){ return (db.reps||[]).find(r=>r.id===id)?.name || '-'; }
   function normalizePhone(p){ let d=String(p||'').replace(/\D/g,''); if(!d) return ''; if(d.startsWith('966')) return d; return '966'+d.replace(/^0/,''); }
-  function lastVisitDate(cid){ try{ return (db.visits||[]).filter(v=>v.customer_id===cid).sort((a,b)=>String(b.date||b.checkin_at||'').localeCompare(String(a.date||a.checkin_at||'')))[0]?.date || ''; }catch(e){ return ''; } }
+  function lastVisitDate(cid){return lastVisit(cid);}
   function daysSince(d){ if(!d) return 9999; const dt=new Date(d); if(isNaN(dt)) return 9999; return Math.max(0,Math.floor((new Date(todaySafe())-dt)/86400000)); }
   function ensureCampaignDb(){ db.whatsappCampaigns ||= []; db.whatsappMessageLog ||= []; db.whatsappSettings ||= {maxBatch:50,cooldownDays:7,requireApproval:true}; db.customers ||= []; db.reps ||= []; }
   function canUseCampaigns(){ return isManager(); }
@@ -6107,8 +6119,12 @@ askJmsAI = async function(q){
   function customerById(cid){return (db.customers||[]).find(c=>c.id===cid)||{};}
   function repDisplayName(rid){return (db.reps||[]).find(r=>r.id===rid)?.name || rid || '-';}
   function lastVisitFor(cid){
-    return (db.visits||[]).filter(v=>v.customer_id===cid)
+    const field=(db.visits||[]).filter(v=>v.customer_id===cid)
       .sort((a,b)=>String(b.date||b.checkin_at||b.created_at||'').localeCompare(String(a.date||a.checkin_at||a.created_at||'')))[0];
+    const date=lastVisit(cid);
+    if(!date)return null;
+    if(date===String(field?.date||field?.checkin_at||'').slice(0,10))return field;
+    return {date,notes:date===db.customers.find(c=>c.id===cid)?.last_invoice_date?'حسب آخر فاتورة':''};
   }
   function lastQuoteFor(cid){
     return (db.quotes||[]).filter(q=>q.customer_id===cid)

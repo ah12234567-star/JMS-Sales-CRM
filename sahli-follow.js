@@ -28,7 +28,7 @@
     return '<section style="grid-column:1/-1;background:#f8fafc;padding:10px 12px;border-radius:12px;font-size:13px;line-height:1.6;color:#193450"><strong style="display:inline-block;padding:3px 10px;margin-bottom:6px;border-radius:14px;background:'+s.bg+';color:'+s.color+'">'+s.label+'</strong> · '+balance(c).text+line(t('آخر فاتورة','Last invoice'),c.last_invoice_date,c.last_invoice_amount)+line(t('آخر سداد','Last payment'),c.last_payment_date,c.last_payment_amount)+'</section>';
   }
   function contact(c,visit){
-    return [visit,c.last_invoice_date].map(d=>String(d||'').slice(0,10)).filter(d=>/^\d{4}-\d{2}-\d{2}$/.test(d)).sort().pop()||'';
+    return [visit,c?.last_invoice_date].map(d=>String(d||'').slice(0,10)).filter(d=>/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d&&d<=today()).sort().pop()||'';
   }
   function recordPayment(c,value){
     if(!Number.isFinite(value)||value<=0)return false;

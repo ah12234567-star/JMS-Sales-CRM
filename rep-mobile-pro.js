@@ -69,7 +69,7 @@
 
   function visitInfo(customer) {
     const date = typeof lastVisit === 'function' ? lastVisit(customer.id) : '';
-    if(customer.sahli_imported_at)return {...JMSFollow.status(customer),date:[date,customer.last_invoice_date].filter(Boolean).sort().pop()||'—'};
+    if(customer.sahli_imported_at)return {...JMSFollow.status(customer),date:JMSFollow.contact(customer,date)||'—'};
     const days = typeof daysFrom === 'function' ? daysFrom(date) : 999;
     if (!date) return { date:'لم تتم', label:'يحتاج زيارة', late:true };
     if (days >= 30) return { date, label:`متأخر ${days} يوم`, late:true };
@@ -103,7 +103,7 @@
       <div class="rep-pro-head"><div class="rep-pro-title"><h3>${safeName}</h3><p>${esc(place || 'جدة')}${code}${phone ? ` · ${esc(phone)}` : ''}</p></div><span class="rep-pro-status ${info.late?'':'ok'}">${esc(info.label)}</span></div>
       <div class="rep-pro-metrics">
         ${JMSFollow.details(customer)}
-        <div class="rep-pro-metric"><b>${esc(info.date)}</b><span>${customer.sahli_imported_at?JMSFollow.t('آخر متابعة','Last contact'):JMSFollow.t('آخر زيارة','Last visit')}</span></div>
+        <div class="rep-pro-metric"><b>${esc(info.date)}</b><span>${JMSFollow.t('آخر زيارة','Last visit')}</span></div>
         <div class="rep-pro-metric"><b>${esc(customer.next_date || 'غير محدد')}</b><span data-i18n="ui_7b0ae93ece0a">الموعد القادم</span></div>
         <div class="rep-pro-metric"><b>${esc(JMSFollow.balance(customer).display)}</b><span>${esc(JMSFollow.balance(customer).label)}</span></div>
       </div>
