@@ -1,0 +1,109 @@
+(()=>{
+'use strict';
+const manager=()=>['admin','sales'].includes((window.currentUser|| (typeof currentUser!=='undefined'?currentUser:null))?.role);
+const token=()=>sessionStorage.getItem('jms_auth_token');
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const norm=v=>String(v||'').replace(/[أإآ]/g,'ا').replace(/[ة]/g,'ه').replace(/[ـً-ْ]/g,'').trim().toLowerCase();
+const amount=n=>n==null?'—':Number(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+const valid=s=>/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))?s:'';
+const tiers=['نشط','يحتاج متابعة','يحتاج زيارة','متوقف عن الشراء','بدون تاريخ مسجل'];
+const ranges=['حتى 30 يومًا','31 إلى 60 يومًا','61 إلى 90 يومًا','أكثر من 90 يومًا','آخر فاتورة غير معروفة'];
+function summary(rows){
+ const list=rows.map(c=>{
+   const invoice=valid(c.last_invoice_date),payment=valid(c.last_payment_date);
+   const days=JMSFollow.age(invoice),paid=JMSFollow.age(payment);
+   return {name:c.name,code:c.account_code,invoice,payment,days,paid,iv:c.last_invoice_amount,pv:c.last_payment_amount,debt:Math.max(0,Number(c.debt_balance)||0),tier:JMSFollow.tier(days)};
+ }).sort((a,b)=>(b.days??-1)-(a.days??-1));
+ const debtors=list.filter(c=>c.debt>0).sort((a,b)=>b.debt-a.debt);
+ return {list,debtors,total:debtors.reduce((s,c)=>s+c.debt,0),counts:tiers.map((_,i)=>list.filter(c=>c.tier===i).length)};
+}
+function table(rows){
+ return '<div class="scroll"><table><thead><tr>'+['العميل','المديونية','آخر فاتورة','قيمتها','منذ (يوم)','آخر سداد','قيمته','منذ (يوم)','حالة الشراء'].map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.map(c=>'<tr><td>'+esc(c.name)+'<small>'+esc(c.code)+'</small></td>'+[amount(c.debt),c.invoice||'—',c.invoice?amount(c.iv):'—',c.days??'—',c.payment||'—',c.payment?amount(c.pv):'—',c.paid??'—'].map(x=>'<td dir="ltr">'+esc(x)+'</td>').join('')+'<td><span class="t'+c.tier+'">'+tiers[c.tier]+'</span></td></tr>').join('')+'</tbody></table></div>';
+}
+function report(rep,all,scope){
+ const imported=all.filter(c=>c.sahli_imported_at);
+ const {list,debtors,total,counts}=summary(scope==='imported'?imported:all);
+ const top=debtors[0];
+ const kpi=(title,value,style='')=>'<div class="'+style+'">'+title+'<b>'+value+'</b></div>';
+ const title='<h2>تقرير متابعة العملاء والتحصيل · '+esc(rep.name)+'</h2><p>شركة جدة النموذجية للصناعة　 |　 '+JMSFollow.today()+'　 |　 '+(scope==='imported'?'عملاء سهلي':'كل العملاء')+'　 |　 المبالغ بالريال السعودي</p>';
+ const dates=imported.map(c=>Date.parse(c.sahli_imported_at)).filter(Number.isFinite);
+ const coverage='<p>بيانات سهلي متوفرة لـ '+imported.length+' من '+all.length+' عميلًا'+(dates.length?' · آخر استيراد '+new Date(Math.max(...dates)+10800000).toISOString().slice(0,10):' · لم تُستورد الفواتير والدفعات بعد')+'</p>';
+ if(!list.length)return title+coverage+'<p>لا يوجد عملاء في النطاق المختار.</p>';
+ return title+coverage+'<div class="statsRow">'+kpi('عدد العملاء',list.length)+kpi('إجمالي المديونية',amount(total))+kpi('عملاء عليهم مديونية',debtors.length)+kpi('بدون تاريخ سداد مسجل',list.filter(c=>!c.payment).length)+'</div>'+
+ '<h3>حالة العملاء حسب آخر شراء</h3><div class="statsRow">'+tiers.map((x,i)=>kpi(x+'<small>'+ranges[i]+'</small>',counts[i]+' · '+(counts[i]*100/list.length).toFixed(1)+'%','t'+i)).join('')+'</div>'+
+ '<h3>أولويات المتابعة</h3>'+
+ (top?'<p>أعلى مديونية لدى '+esc(top.name)+' بمبلغ '+amount(top.debt)+' ريال، وتمثل '+(100*top.debt/total).toFixed(1)+'% من الإجمالي. '+(top.payment?'آخر سداد مسجل قبل '+top.paid+' يومًا.':'لا يوجد تاريخ سداد مسجل.')+'</p>':'')+
+ (counts[3]?'<p>مضى أكثر من 90 يومًا على آخر شراء لـ '+counts[3]+' من العملاء. ابدأ بالتواصل مع '+list.filter(c=>c.tier===3).slice(0,3).map(c=>esc(c.name)).join('، ')+'.</p>':'')+
+ '<p>حالة الشراء مبنية على تاريخ الفاتورة. تحديد التأخر في السداد يحتاج إلى تاريخ الاستحقاق. الرمز «—» يعني أن البيانات غير متوفرة.</p>'+
+ (top?'<h3>التحصيل بحسب المديونية</h3>'+table(debtors):'')+
+ '<h3>تفاصيل العملاء · الأقدم شراءً أولًا</h3>'+table(list);
+}
+const css=`
+:host{direction:rtl;font:14px Arial,sans-serif;color:#163650}
+*{box-sizing:border-box}nav,.statsRow{display:flex;flex-wrap:wrap;gap:9px}
+nav{position:sticky;top:0;padding:12px 0;background:white;z-index:1}
+button,select{font:inherit;border:1px solid #cedce6;padding:10px;border-radius:9px;background:white;color:#163650;cursor:pointer;max-width:100%}
+button:first-of-type{background:#11675e;color:white}h2{margin:12px 0 4px}h3{color:#11675e;margin:18px 0 9px}p{line-height:1.6;margin:6px 0}
+.statsRow div{flex:1 1 130px;padding:12px;background:#eaf2fa;border-radius:12px}
+b,small{display:block;margin-top:5px}b{font-size:20px}small{font-size:12px;opacity:.85}
+.scroll{overflow:auto}table{width:100%;font:13px Arial;border-collapse:collapse;text-align:center}
+th,td{padding:9px 6px;white-space:nowrap}th{background:#193d5b;color:white}td:first-child{text-align:right;white-space:normal;min-width:170px}
+tr:nth-child(even){background:#f4f8fa}span{border-radius:7px;padding:4px}
+.t0{background:#d9f7e6!important;color:#145737}.t1{background:#fff3be!important;color:#735707}.t2{background:#ffe7cf!important;color:#924511}.t3{background:#ffe4e3!important;color:#942e36}.t4{background:#eef1f5!important;color:#415064}
+@page{size:A4 landscape;margin:10mm}
+@media print{body{font:13px Arial;color:#163650;print-color-adjust:exact}nav{display:none}.scroll{overflow:visible}table{font-size:11px}td,th{padding:5px}tr,.statsRow{break-inside:avoid}h3{break-after:avoid}}
+`;
+function matches(q,reps){
+ const words=norm(q).split(/[^\p{L}\p{N}]+/u);
+ return reps.filter(r=>(norm(r.name).split(' ')[0]!=='مندوب'&&words.includes(norm(r.name).split(' ')[0]))||(norm(r.name)&&norm(q).includes(norm(r.name))));
+}
+async function openReport(question=''){
+ if(!manager()||!token())return;
+ const session=token();
+ const dlg=document.createElement('dialog');
+ dlg.style.cssText='width:min(1180px,97vw);max-width:97vw;max-height:94dvh;padding:0;border:0;border-radius:16px;box-shadow:0 10px 65px #132f5366;background:white';
+ const host=document.createElement('div');host.style.padding='0 16px 20px';
+ dlg.append(host);document.body.append(dlg);
+ const root=host.attachShadow({mode:'open'});
+ root.innerHTML='<style>'+css+'</style><nav><select aria-label="المندوب"><option value="">اختر المندوب</option></select><select aria-label="نطاق التقرير"><option value="all">كل العملاء</option><option value="imported">عملاء سهلي فقط</option></select><button disabled>طباعة / حفظ PDF</button><button>إغلاق</button></nav><main>جارٍ تحميل التقرير…</main>';
+ const [rep,scope]=root.querySelectorAll('select'),[print,close]=root.querySelectorAll('button'),body=root.querySelector('main');
+ const active=()=>dlg.open&&manager()&&token()===session;
+ close.onclick=()=>dlg.close();dlg.showModal();
+ const timer=setInterval(()=>{if(!active())dlg.close()},500);
+ dlg.onclose=()=>{clearInterval(timer);dlg.remove()};
+ try{
+   const response=await fetch('/api/data-sync?view=rep-follow',{headers:{Authorization:'Bearer '+session},cache:'no-store'});
+   if(!response.ok)throw Error();
+   const data=await response.json();
+   if(!active())return;
+   if(!Array.isArray(data.customers))throw Error();
+   for(const r of data.reps)rep.add(new Option(r.name,r.id));
+   const found=matches(question,data.reps);
+   if(found.length===1)rep.value=found[0].id;
+   function draw(reset){
+     if(!active())return;
+     const selected=data.reps.find(r=>String(r.id)===rep.value);
+     print.disabled=!selected;
+     if(!selected){body.textContent='اختر المندوب لعرض تقرير المتابعة والتحصيل.';return}
+     const all=data.customers.filter(c=>String(c.rep_id)===rep.value);
+     if(reset)scope.value=all.some(c=>c.sahli_imported_at)?'imported':'all';
+     body.innerHTML=report(selected,all,scope.value);
+     dlg.scrollTop=0;
+   }
+   rep.onchange=()=>draw(true);scope.onchange=()=>draw(false);draw(true);
+   print.onclick=()=>{
+     if(!active()||!rep.value)return;
+     const win=window.open('','_blank');
+     if(!win)return alert('اسمح بفتح نافذة الطباعة');
+     win.opener=null;
+     win.document.write('<!doctype html><html dir="rtl" lang="ar"><meta charset="utf-8"><title>JMS · تقرير المندوب</title><style>'+css+'</style><body>'+body.innerHTML+'</body></html>');
+     win.document.close();win.focus();win.print();
+   };
+ }catch{body.textContent='تعذر تحميل التقرير. تحقق من الاتصال وصلاحية جلسة الإدارة ثم أعد المحاولة.'}
+}
+window.JMSManagerReport={open:openReport,request(q){
+ if(!manager()||!token()||!/(تقرير|report)/i.test(q)||/زيارات|حضور|دوام|عروض|انتاج|إنتاج|أمس|اليوم|شهر|أسبوع|اسبوع|سنوي|مبيعات|مقارن|تصدير الطلبات/.test(q))return false;
+ if(!/مندوب|مناديب|\brep\b/i.test(q)&&!matches(q,typeof db!=='undefined'?db.reps||[]:[]).length)return false;
+ openReport(q);return true;
+}};
+})();

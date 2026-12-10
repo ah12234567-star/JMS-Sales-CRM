@@ -35,6 +35,9 @@
   q=String(q||input?.value||'').trim();if(!q||!body)return;
   const s=state(channel);if(s.busy)return;
   if(!token()){message(body,'bot','سجل الدخول مجددًا لاستخدام المساعد.');return;}
+  if(channel!=='rep'&&window.JMSManagerReport?.request(q)){
+    message(body,'user',q);if(input)input.value='';message(body,'bot','فتحت تقرير المندوب. يمكنك اختيار المندوب ونطاق العملاء ثم الطباعة.');return;
+  }
   s.busy=true;const startToken=token();message(body,'user',q);if(input)input.value='';
   const thinking=message(body,'bot','أراجع سؤالك والبيانات…'),controller=new AbortController(),timer=setTimeout(()=>controller.abort(),55000);
   try {

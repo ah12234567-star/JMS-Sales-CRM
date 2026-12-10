@@ -68,6 +68,8 @@ function activityRepByCustomer(rawTables,resolve){
 export default async function handler(req,res){
   const auth=authFromRequest(req);if(!auth)return json(res,401,{ok:false,error:'unauthorized'});
   try{
+    const report=req.method==='GET'&&req.query?.view==='rep-follow';
+    if(report&&!['admin','sales'].includes(auth.role))return json(res,403,{error:'forbidden'});
     const users=await supabase('jms_users?select=id,email,data,updated_at&order=updated_at.desc');
     let reps=(users||[]).map(u=>({
       id:u.id,
@@ -99,6 +101,11 @@ export default async function handler(req,res){
         return item;
       }).filter(x=>ownedBy(auth,x));
 
+      if(report){
+        res.setHeader('Cache-Control','private, no-store');
+        const fields=['rep_id','name','account_code','debt_balance','last_invoice_date','last_invoice_amount','last_payment_date','last_payment_amount','sahli_imported_at'];
+        return json(res,200,{ok:true,reps:reps.map(({id,name})=>({id,name})),customers:out.customers.filter(c=>!c.deleted_at&&!c.deleted&&c.status!=='deleted').map(c=>Object.fromEntries(fields.map(k=>[k,c[k]])))});
+      }
       for(const key of ['quotes','visits','orders','collections']){
         out[key]=(rawTables[key]||[]).map(raw=>({...raw,rep_id:repFromKeys(raw,resolve)})).filter(x=>ownedBy(auth,x));
       }
