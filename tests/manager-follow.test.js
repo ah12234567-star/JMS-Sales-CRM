@@ -78,12 +78,12 @@ test('credit balances have a separate printable filter, without double counting 
  vm.runInNewContext(src('sahli-follow.js'),ctx);
  ctx.JMSFollow=ctx.window.JMSFollow;
  vm.runInNewContext(src('manager-follow.js').replace('window.JMSManagerReport=', 'Object.assign(window,{report,summary});window.JMSManagerReport='),ctx);
- const rows=[{name:'credit-one',debt_balance:-250,advance_balance:250},{name:'credit-two',debt_balance:0,advance_balance:125},{name:'debtor',debt_balance:600}];
+ const rows=[{name:'credit-one',debt_balance:-500,advance_balance:500},{name:'credit-two',debt_balance:0,advance_balance:625},{name:'debtor',debt_balance:600}];
  const summary=ctx.window.summary(rows);
  assert.equal(summary.total,600);
  assert.equal(summary.debtors.length,1);
  const html=ctx.window.report({name:'test'},rows,'all',5);
- assert.match(html,/credit-one/);assert.match(html,/credit-two/);assert.match(html,/375.00/);assert.doesNotMatch(html,/debtor/);
+ assert.match(html,/credit-one/);assert.match(html,/credit-two/);assert.match(html,/1,125.00/);assert.doesNotMatch(html,/debtor/);
  assert.equal(ctx.JMSFollow.balance(rows[0]).label,'له رصيد');
  assert.equal(ctx.JMSFollow.balance(rows[2]).label,'عليه مديونية');
 });
@@ -94,10 +94,10 @@ test('overpayment and prior credit remain on customer side',()=>{
  const c={debt_balance:800};
  const f=ctx.window.JMSFollow;
  assert.ok(f.recordPayment(c,1000));
- assert.equal(c.debt_balance,0);assert.equal(c.advance_balance,200);
- f.recordPayment(c,50);assert.equal(c.advance_balance,250);
+ assert.equal(c.debt_balance,0);assert.equal(c.advance_balance,0);assert.equal(c.debt_zeroed_under_500_original,-200);
+ f.recordPayment(c,300);assert.equal(c.advance_balance,500);
  assert.equal(f.recordPayment(c,-10),false);
- assert.equal(f.balance(c).credit,250);
+ assert.equal(f.balance(c).credit,500);
 });
 test('customer sync keeps imported dates on a stale upload and accepts a new import',async()=>{
  let saved;
@@ -117,4 +117,21 @@ test('customer sync keeps imported dates on a stale upload and accepts a new imp
  assert.equal(saved.phone,'new');
  await send({...prior,last_invoice_date:'2026-12-10',sahli_imported_at:'2026-12-10T11:00:00Z'});
  assert.equal(saved.last_invoice_date,'2026-12-10');
+});
+
+test('signed balances below the cutoff do not enter either total',()=>{
+ const ctx={window:{}};
+ vm.runInNewContext(src('sahli-follow.js'),ctx);
+ vm.runInNewContext(src('api/data-sync.js').replace(/^import .*$/gm,'').replace('export default ',''),ctx);
+ for(const raw of [-500,-499.99,-0.005,0,0.1,499.99,500]){
+  for(const c of [{debt_balance:raw},raw<0?{advance_balance:-raw}:{debt_balance:raw}]){
+   const saved=ctx.zeroSmallCustomerDebt(c);
+   for(const row of [c,saved]){
+    const b=ctx.window.JMSFollow.balance(row);
+    assert.equal(b.credit,raw<=-500?-raw:0);
+    assert.equal(b.debt,raw>=500?raw:0);
+   }
+   if(raw&&Math.abs(raw)<500)assert.equal(saved.debt_zeroed_under_500_original,raw);
+  }
+ }
 });

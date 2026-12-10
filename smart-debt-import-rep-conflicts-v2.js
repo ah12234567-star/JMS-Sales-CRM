@@ -219,7 +219,7 @@
     const money=JMSFollow.cash;
     box.innerHTML='<div style="overflow:auto;max-height:42vh"><table style="white-space:nowrap;width:max-content"><thead><tr>'+['الصف','الحساب','اسم الملف','العميل بالنظام','الإجراء','المندوب','رصيد الملف','عليه مديونية','له رصيد','آخر فاتورة','قيمتها','آخر دفعة','قيمتها','التصنيف / الملاحظة'].map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+plan.map(x=>{
       const p=x.patch||{};
-      return '<tr style="background:'+(x.error?'#fff1ed':'#f0fdfa')+'">'+[x.line,x.code,x.name,x.c?.name,x.error?'مستبعد':x.create?'إضافة':x.move?'نقل':'تحديث',x.c&&repNameById(x.c.rep_id)+(x.move?' ← '+repNameById(x.move):''),money(x.balance),x.error?'—':money(x.balance>=500?x.balance:0),x.error?'—':money(Math.max(0,-x.balance)),p.last_invoice_date,money(p.last_invoice_amount),p.last_payment_date,money(p.last_payment_amount),x.error||JMSFollow.status(p).label].map(v=>'<td style="padding:7px">'+esc(v)+'</td>').join('')+'</tr>';
+      return '<tr style="background:'+(x.error?'#fff1ed':'#f0fdfa')+'">'+[x.line,x.code,x.name,x.c?.name,x.error?'مستبعد':x.create?'إضافة':x.move?'نقل':'تحديث',x.c&&repNameById(x.c.rep_id)+(x.move?' ← '+repNameById(x.move):''),money(x.balance),x.error?'—':money(x.balance>=500?x.balance:0),x.error?'—':money(x.balance<=-500?-x.balance:0),p.last_invoice_date,money(p.last_invoice_amount),p.last_payment_date,money(p.last_payment_amount),x.error||JMSFollow.status(p).label].map(v=>'<td style="padding:7px">'+esc(v)+'</td>').join('')+'</tr>';
     }).join('')+'</tbody></table></div>';
     if(!valid.length)return;
     const btn=document.createElement('button');
@@ -246,10 +246,8 @@
             c.sales_rep_id=to;
           }
           if(code&&!c.account_code)c.account_code=code;
-          const credit=balance<0?-balance:0;
-          applyDebt(c,{balance:Math.max(balance,0),aging:{d30:0,d60:0,d90:0,d120:0,d150:0,over150:0}},false);
-          Object.assign(c,patch,{sahli_imported_at:c.updated_at,advance_balance:credit});
-          if(credit){c.account_balance_type='advance';c.debt_age_bucket='advance';c.debt_age_label='رصيد دائن / دفعة مقدمة'}
+          applyDebt(c,{balance,aging:{d30:0,d60:0,d90:0,d120:0,d150:0,over150:0}},false);
+          Object.assign(c,patch,{sahli_imported_at:c.updated_at});
         }
         save();
       }catch(e){
@@ -356,11 +354,11 @@
   }
   function applyDebt(customer,row,moveRep){
     const originalBalance=Number(row.balance);
-    const zeroSmall=originalBalance>0 && originalBalance<500;
-    const age=ageMeta(row.aging,originalBalance);
+    const zeroSmall=originalBalance!==0 && Math.abs(originalBalance)<500;
+    const age=zeroSmall?{code:'zeroed_small',overdue:false}:ageMeta(row.aging,originalBalance);
     if(zeroSmall){
       customer.debt_zeroed_under_500_original=originalBalance;
-      age.label='أقل من 500 ريال — محسوب صفر';
+      age.label='لا يوجد رصيد';
       row={...row,balance:0,aging:{d30:0,d60:0,d90:0,d120:0,d150:0,over150:0}};
     }else{
       delete customer.debt_zeroed_under_500_original;
@@ -430,7 +428,7 @@
     const m=document.getElementById('modal')||window.modal;
     if(!body || !m) return alert('تعذر فتح نافذة الاستيراد');
     body.innerHTML=`<h2>استيراد الديون ومتابعة العملاء</h2>
-      <div class="import-help">لتقرير عمر آخر الدفعات من سهلي، ارفع الملف ثم راجع المعاينة. إذا لم يوجد رقم حساب، اختر المندوب لمطابقة الاسم الكامل ضمن عملائه فقط. اختر مندوبًا محددًا لتفعيل خيارات النقل والإضافة، وراجع الإجراء قبل الاعتماد. أقل من 500 ريال يُحسب صفرًا.</div>
+      <div class="import-help">لتقرير عمر آخر الدفعات من سهلي، ارفع الملف ثم راجع المعاينة. إذا لم يوجد رقم حساب، اختر المندوب لمطابقة الاسم الكامل ضمن عملائه فقط. اختر مندوبًا محددًا لتفعيل خيارات النقل والإضافة، وراجع الإجراء قبل الاعتماد. يُعرض الرصيد المدين أو الدائن الأقل من 500 ريال بصفر.</div>
       <div class="form-grid two">
         <label><span data-i18n="ui_3079c035153d">ربط الديون على المندوب
           </span><select id="debtImportTargetRep"><option value="file" data-i18n="ui_a7fb561bf572">حسب الملف / مندوب الحساب</option>${repOptions}</select>

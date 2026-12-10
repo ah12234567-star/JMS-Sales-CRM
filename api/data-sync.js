@@ -8,16 +8,17 @@ function clean(v){return String(v??'').trim();}
 function norm(v){return clean(v).toLowerCase().replace(/[\u064B-\u065F\u0670]/g,'').replace(/[إأآا]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/ـ/g,'').replace(/[^\p{L}\p{N}]+/gu,'');}
 function zeroSmallCustomerDebt(item){
   if(!item)return item;
-  const balance=Number(item.debt_balance||0);
-  if(balance<0)return {...item,debt_balance:0,advance_balance:-balance,account_balance_type:'advance',debt_overdue:false};
-  if(balance>0&&balance<500){
+  const raw=Number(item.debt_balance||0);
+  const balance=raw||-Math.max(0,Number(item.advance_balance)||0);
+  if(balance<=-500)return {...item,debt_balance:0,advance_balance:-balance,account_balance_type:'advance',debt_overdue:false};
+  if(balance!==0&&Math.abs(balance)<500){
     return {
       ...item,
-      debt_zeroed_under_500_original: item.debt_zeroed_under_500_original??balance,
+      debt_zeroed_under_500_original: balance,advance_balance:0,
       debt_balance:0,
       account_balance_type:'clear',
       debt_age_bucket:'zeroed_small',
-      debt_age_label:'أقل من 500 ريال — محسوب صفر',
+      debt_age_label:'لا يوجد رصيد',
       debt_overdue:false,
       aging_30:0,
       aging_60:0,

@@ -16,7 +16,7 @@
     return '<div style="padding:7px 0;border-top:1px solid #dbe5ed"><strong>'+title+'</strong> · '+cash(value)+'<br>'+(valid?'<bdi>'+date+'</bdi> · '+age(date)+t(' يوم',' days'):t('لا يوجد تاريخ مسجل','No date recorded'))+'</div>';
   }
   function balance(c){
-    const raw=Number(c.debt_balance)||0,credit=Math.max(0,Number(c.advance_balance)||0,-raw),debt=Math.max(0,raw);
+    const raw=Number(c.debt_balance)||0,available=Math.max(0,Number(c.advance_balance)||0,-raw),credit=available>=500?available:0,debt=raw>=500?raw:0;
     const label=credit?t('له رصيد','Customer credit'):debt?t('عليه مديونية','Amount due'):t('لا يوجد رصيد','No balance');
     const value=credit||debt;
     const display=value.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:credit?4:2})+t(' ر.س',' SAR');
@@ -32,9 +32,9 @@
   }
   function recordPayment(c,value){
     if(!Number.isFinite(value)||value<=0)return false;
-    const {debt,credit}=balance(c);
-    const prior=debt||(!credit&&c.debt_age_bucket==='zeroed_small'?Number(c.debt_zeroed_under_500_original)||0:0);
-    const net=Number((prior-credit-value).toFixed(4));
+    const prior=Number(c.debt_balance)||-Number(c.advance_balance)||(c.debt_age_bucket==='zeroed_small'?Number(c.debt_zeroed_under_500_original)||0:0);
+    const original=Number((prior-value).toFixed(4));
+    const net=Math.abs(original)<500?0:original;
     c.debt_balance=Math.max(0,net);
     c.advance_balance=Math.max(0,-net);
     c.account_balance_type=net<0?'advance':net>0?'debt':'clear';
@@ -43,6 +43,10 @@
       c.debt_overdue=false;
       c.debt_age_bucket=c.account_balance_type;
       c.debt_age_label=net<0?'له رصيد':'لا يوجد رصيد';
+    }
+    if(original!==0&&net===0){
+      c.debt_zeroed_under_500_original=original;
+      c.debt_age_bucket='zeroed_small';
     }
     c.updated_at=new Date().toISOString();
     return true;

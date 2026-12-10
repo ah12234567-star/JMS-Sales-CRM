@@ -58,6 +58,12 @@ test('Sahli workbook preview, account matching, limits, and payment dates',async
  assert.equal(customers[1].assignment_history.length,1);
  nodes.debtDuplicatePolicy.value='conflict';
  nodes.debtMissingPolicy.value='skip';
+ rows[4][4]='(499.99)';
+ wb.Sheets.Sheet1=x.utils.aoa_to_sheet(rows);
+ ctx.runSmartDebtImportV2();
+ await nodes.debtImportConflicts.btn.onclick();
+ assert.equal(customers[2].advance_balance,0);
+ assert.equal(customers[2].debt_zeroed_under_500_original,-499.99);
  const sheet=x.utils.aoa_to_sheet([rows[0],rows[1].slice(1),rows[2].slice(1),['المجموع',0,0,999],[0]]);
  wb.Sheets.Sheet1=sheet;
  customers[0].name='A';customers[1].name='A';customers[1].rep_id='rep-b';
