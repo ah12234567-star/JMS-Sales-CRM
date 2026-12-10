@@ -72,3 +72,30 @@ test('Othman purchase cards filter every row, including customers without debts'
  assert.ok(ctx.window.report({name:'عثمان'},rows,'all',4).includes('outside scope'));
  assert.ok(ctx.window.report({name:'عثمان'},[rows[0]],'all',3).includes('لا يوجد عملاء في هذا التصنيف'));
 });
+
+test('credit balances have a separate printable filter, without double counting legacy amounts',()=>{
+ const ctx={window:{},document:{documentElement:{lang:'ar'}}};
+ vm.runInNewContext(src('sahli-follow.js'),ctx);
+ ctx.JMSFollow=ctx.window.JMSFollow;
+ vm.runInNewContext(src('manager-follow.js').replace('window.JMSManagerReport=', 'Object.assign(window,{report,summary});window.JMSManagerReport='),ctx);
+ const rows=[{name:'credit-one',debt_balance:-250,advance_balance:250},{name:'credit-two',debt_balance:0,advance_balance:125},{name:'debtor',debt_balance:600}];
+ const summary=ctx.window.summary(rows);
+ assert.equal(summary.total,600);
+ assert.equal(summary.debtors.length,1);
+ const html=ctx.window.report({name:'test'},rows,'all',5);
+ assert.match(html,/credit-one/);assert.match(html,/credit-two/);assert.match(html,/375.00/);assert.doesNotMatch(html,/debtor/);
+ assert.equal(ctx.JMSFollow.balance(rows[0]).label,'له رصيد');
+ assert.equal(ctx.JMSFollow.balance(rows[2]).label,'عليه مديونية');
+});
+
+test('overpayment and prior credit remain on customer side',()=>{
+ const ctx={window:{}};
+ vm.runInNewContext(src('sahli-follow.js'),ctx);
+ const c={debt_balance:800};
+ const f=ctx.window.JMSFollow;
+ assert.ok(f.recordPayment(c,1000));
+ assert.equal(c.debt_balance,0);assert.equal(c.advance_balance,200);
+ f.recordPayment(c,50);assert.equal(c.advance_balance,250);
+ assert.equal(f.recordPayment(c,-10),false);
+ assert.equal(f.balance(c).credit,250);
+});

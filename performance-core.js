@@ -24,7 +24,7 @@
     const id=safeText(customer.id);
     return '<div class="customer-card jms-lazy-card" data-customer-id="'+id+'">'+
       '<div class="customer-head"><div><h3>'+safeText(customer.name||'عميل بدون اسم')+'</h3><p>'+safeText(customer.phone||'—')+' · '+safeText(customer.city||'—')+' · '+safeText(rep(customer.rep_id))+'</p></div><span class="badge '+safeText(tone[1])+'">'+safeText(tone[0])+'</span></div>'+
-      '<div class="metrics"><div><b>'+amount(customer.debt_balance)+"</b><span data-i18n=\"ui_9d061763061c\">مديونية</span></div><div><b>"+safeText(JMSFollow.contact(customer,visitDate(customer.id))||"—")+"</b><span>"+JMSFollow.t('آخر متابعة','Last contact')+"</span></div><div><b>"+safeText(customer.next_date||'—')+"</b><span data-i18n=\"ui_4c2142366eca\">موعد</span></div></div>"+
+      '<div class="metrics"><div><b>'+safeText(JMSFollow.balance(customer).display)+"</b><span>"+safeText(JMSFollow.balance(customer).label)+"</span></div><div><b>"+safeText(JMSFollow.contact(customer,visitDate(customer.id))||"—")+"</b><span>"+JMSFollow.t('آخر متابعة','Last contact')+"</span></div><div><b>"+safeText(customer.next_date||'—')+"</b><span data-i18n=\"ui_4c2142366eca\">موعد</span></div></div>"+
       '<div class="customer-actions"><button onclick="visit(\''+id+'\')">تمت الزيارة</button><button onclick="newOrder(\''+id+'\')">طلب جديد</button><button onclick="appointment(\''+id+'\')">موعد</button><button onclick="collect(\''+id+'\')">تحصيل</button><button onclick="note(\''+id+'\')">ملاحظة</button></div>'+
     '</div>';
   }

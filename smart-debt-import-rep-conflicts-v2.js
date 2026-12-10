@@ -137,8 +137,14 @@
     if(byName&&(!rep||rep==='file'))throw Error('الملف بدون رقم حساب. اختر المندوب ثم أعد المعاينة للمطابقة بالاسم الكامل ضمن عملائه فقط.');
     const exact=v=>clean(v).normalize('NFC').replace(/[\u200e\u200f\u061c]/g,'').replace(/\s+/g,' ').trim();
     const read=row=>cols.map(a=>row[a[0]]);
+    const chosen=rep&&rep!=='file'?rep:'';
+    const allowMove=chosen&&document.getElementById('debtDuplicatePolicy')?.value==='move';
+    const allowAdd=chosen&&document.getElementById('debtMissingPolicy')?.value==='create';
+    const names=new Map(),pending=new Map(),pendingNames=new Map();
     const accounts=new Map();
     for(const c of store().customers||[]){
+      const full=exact(c.name);
+      if(full)names.set(full,names.has(full)?null:c);
       if(byName){
         if(String(c.rep_id)!==rep)continue;
         const key=exact(c.name);
@@ -155,11 +161,34 @@
       if(!clean(b)&&(!code||code==='0')&&(!clean(name)||name===0))return;
       if(/^(المجموع|الإجمالي|الاجمالي|المجموع الكلي|total|grand total)$/i.test(code))return;
       if(!code&&(!exact(name)||/^(المجموع|الإجمالي|الاجمالي|المجموع الكلي|total|grand total)$/i.test(exact(name))))return;
-      const c=accounts.get(byName?exact(name):code);
-      const item={code,name:clean(name),c,line:start+i+2};
+      const full=exact(name);
+      let c=accounts.get(byName?full:code);
+      const item={code,name:clean(name),line:start+i+2};
       plan.push(item);
+      if(c===undefined&&chosen&&full&&names.has(full)){
+        c=names.get(full);
+        if(c&&code&&[c.account_code,c.erp_code,c.customer_code,c.code].some(v=>digits(v)&&digits(v)!==code)){
+          item.error='الاسم مرتبط برقم حساب مختلف';return;
+        }
+        if(c&&String(c.rep_id)!==chosen&&!allowMove){
+          item.error=byName?'لا يوجد اسم مطابق لدى المندوب':'الحساب لا يتبع المندوب المختار';return;
+        }
+      }
+      if(c===undefined&&allowAdd&&full&&full!=='0'){
+        const key=code||full;
+        if(!pending.has(key))pending.set(key,{id:'',name:clean(name),account_code:code,rep_id:chosen});
+        c=pending.get(key);
+        if(pendingNames.has(full))duplicate.add(pendingNames.get(full)),duplicate.add(c);
+        pendingNames.set(full,c);
+        item.create=true;
+      }
+      item.c=c;
       if(!c){item.error=c===null?'أكثر من مطابقة بالنظام':byName?'لا يوجد اسم مطابق لدى المندوب':'لا توجد مطابقة برقم الحساب';return}
-      if(rep&&rep!=='file'&&String(c.rep_id)!==rep){item.error='الحساب لا يتبع المندوب المختار';return}
+      if(c.deleted||c.deleted_at||c.jms_duplicate_of||c.status==='deleted'){item.error='حساب غير متاح';return}
+      if(chosen&&String(c.rep_id)!==chosen){
+        if(!allowMove){item.error='الحساب لا يتبع المندوب المختار';return}
+        item.move=chosen;
+      }
       if(seen.has(c))duplicate.add(c);
       seen.add(c);
       try{
@@ -175,7 +204,7 @@
   }
   function preview(plan,file,result,rows){
     // The cloud poll recreates objects even when no business fields changed.
-    const signature=items=>JSON.stringify(items.filter(x=>!x.error).map(({line,c})=>[
+    const signature=items=>JSON.stringify(items.filter(x=>!x.error).map(({line,c,move,create})=>[move,create,
       line,c.id,c.name,c.rep_id,c.account_code,c.customer_code,c.erp_code,c.code,
       Number(c.debt_balance||0),Number(c.advance_balance||0),c.last_invoice_date,
       c.last_invoice_amount,c.last_payment_date,c.last_payment_amount,c.sahli_imported_at,
@@ -186,11 +215,11 @@
     const selected=target?.value;
     const valid=plan.filter(x=>!x.error);
     const box=document.getElementById('debtImportConflicts');
-    result.textContent='جاهز للتحديث '+valid.length+' | مستبعد '+(plan.length-valid.length)+' | لا يتم نقل العملاء أو إضافة زيارات ميدانية';
+    result.textContent='جاهز للتحديث '+valid.length+' | مستبعد '+(plan.length-valid.length)+' | نقل '+valid.filter(x=>x.move).length+' | إضافة '+valid.filter(x=>x.create).length;
     const money=JMSFollow.cash;
-    box.innerHTML='<div style="overflow:auto;max-height:42vh"><table style="white-space:nowrap;width:max-content"><thead><tr>'+['الصف','الحساب','اسم الملف','العميل بالنظام','المندوب','الرصيد','المديونية','آخر فاتورة','قيمتها','آخر دفعة','قيمتها','التصنيف / الملاحظة'].map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+plan.map(x=>{
+    box.innerHTML='<div style="overflow:auto;max-height:42vh"><table style="white-space:nowrap;width:max-content"><thead><tr>'+['الصف','الحساب','اسم الملف','العميل بالنظام','الإجراء','المندوب','رصيد الملف','عليه مديونية','له رصيد','آخر فاتورة','قيمتها','آخر دفعة','قيمتها','التصنيف / الملاحظة'].map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+plan.map(x=>{
       const p=x.patch||{};
-      return '<tr style="background:'+(x.error?'#fff1ed':'#f0fdfa')+'">'+[x.line,x.code,x.name,x.c?.name,x.c&&repNameById(x.c.rep_id),money(x.balance),x.error?'—':money(x.balance>=500?x.balance:0),p.last_invoice_date,money(p.last_invoice_amount),p.last_payment_date,money(p.last_payment_amount),x.error||JMSFollow.status(p).label].map(v=>'<td style="padding:7px">'+esc(v)+'</td>').join('')+'</tr>';
+      return '<tr style="background:'+(x.error?'#fff1ed':'#f0fdfa')+'">'+[x.line,x.code,x.name,x.c?.name,x.error?'مستبعد':x.create?'إضافة':x.move?'نقل':'تحديث',x.c&&repNameById(x.c.rep_id)+(x.move?' ← '+repNameById(x.move):''),money(x.balance),x.error?'—':money(x.balance>=500?x.balance:0),x.error?'—':money(Math.max(0,-x.balance)),p.last_invoice_date,money(p.last_invoice_amount),p.last_payment_date,money(p.last_payment_amount),x.error||JMSFollow.status(p).label].map(v=>'<td style="padding:7px">'+esc(v)+'</td>').join('')+'</tr>';
     }).join('')+'</tbody></table></div>';
     if(!valid.length)return;
     const btn=document.createElement('button');
@@ -205,7 +234,18 @@
       btn.disabled=true;
       const backup=valid.map(x=>({...x.c}));
       try{
-        for(const {c,balance,patch} of valid){
+        for(const {c,balance,patch,create,move,code} of valid){
+          if(create){
+            Object.assign(c,{id:uid(),created_at:new Date().toISOString(),status:'active',category:'عميل',credit_limit:0});
+            store().customers.push(c);
+          }
+          if(move||create){
+            const to=move||c.rep_id;
+            c.assignment_history=[{id:uid(),customer_id:c.id,customer_name:c.name,from_rep_id:create?'':c.rep_id,to_rep_id:to,by:user().name||user().id,at:new Date().toISOString(),reason:'استيراد سهلي'},...(c.assignment_history||[])];
+            c.rep_id=to;
+            c.sales_rep_id=to;
+          }
+          if(code&&!c.account_code)c.account_code=code;
           const credit=balance<0?-balance:0;
           applyDebt(c,{balance:Math.max(balance,0),aging:{d30:0,d60:0,d90:0,d120:0,d150:0,over150:0}},false);
           Object.assign(c,patch,{sahli_imported_at:c.updated_at,advance_balance:credit});
@@ -213,7 +253,7 @@
         }
         save();
       }catch(e){
-        valid.forEach(({c},i)=>{for(const key of Object.keys(c))delete c[key];Object.assign(c,backup[i])});
+        valid.forEach(({c,create},i)=>{if(create){const k=store().customers.indexOf(c);if(k>=0)store().customers.splice(k,1);return}for(const key of Object.keys(c))delete c[key];Object.assign(c,backup[i])});
         result.textContent='فشل الحفظ المحلي، أعد المعاينة';return;
       }
       box.innerHTML='';
@@ -328,8 +368,8 @@
     customer.account_code=row.code || customer.account_code || customer.customer_code || '';
     customer.phone=customer.phone || row.phone || '';
     customer.city=customer.city || row.city || 'جدة';
-    if(moveRep && row.rep_id) customer.rep_id=row.rep_id;
-    customer.debt_balance=row.balance;
+    if(moveRep && row.rep_id){customer.rep_id=row.rep_id;customer.sales_rep_id=row.rep_id;}
+    customer.debt_balance=Math.max(0,row.balance);
     customer.advance_balance=row.balance<0?Math.abs(row.balance):0;
     customer.account_balance_type=row.balance<0?'advance':row.balance>0?'debt':'clear';
     customer.aging_30=row.aging.d30; customer.aging_60=row.aging.d60; customer.aging_90=row.aging.d90;
@@ -390,7 +430,7 @@
     const m=document.getElementById('modal')||window.modal;
     if(!body || !m) return alert('تعذر فتح نافذة الاستيراد');
     body.innerHTML=`<h2>استيراد الديون ومتابعة العملاء</h2>
-      <div class="import-help">لتقرير عمر آخر الدفعات من سهلي، ارفع الملف ثم راجع المعاينة. إذا لم يوجد رقم حساب، اختر المندوب لمطابقة الاسم الكامل ضمن عملائه فقط. لن يُنقل أو يُضاف أي عميل في تقرير سهلي. أقل من 500 ريال يُحسب صفرًا.</div>
+      <div class="import-help">لتقرير عمر آخر الدفعات من سهلي، ارفع الملف ثم راجع المعاينة. إذا لم يوجد رقم حساب، اختر المندوب لمطابقة الاسم الكامل ضمن عملائه فقط. اختر مندوبًا محددًا لتفعيل خيارات النقل والإضافة، وراجع الإجراء قبل الاعتماد. أقل من 500 ريال يُحسب صفرًا.</div>
       <div class="form-grid two">
         <label><span data-i18n="ui_3079c035153d">ربط الديون على المندوب
           </span><select id="debtImportTargetRep"><option value="file" data-i18n="ui_a7fb561bf572">حسب الملف / مندوب الحساب</option>${repOptions}</select>

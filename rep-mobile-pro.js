@@ -105,7 +105,7 @@
         ${JMSFollow.details(customer)}
         <div class="rep-pro-metric"><b>${esc(info.date)}</b><span>${customer.sahli_imported_at?JMSFollow.t('آخر متابعة','Last contact'):JMSFollow.t('آخر زيارة','Last visit')}</span></div>
         <div class="rep-pro-metric"><b>${esc(customer.next_date || 'غير محدد')}</b><span data-i18n="ui_7b0ae93ece0a">الموعد القادم</span></div>
-        <div class="rep-pro-metric"><b>${debt ? esc(typeof money==='function' ? money(debt) : debt) : 'لا يوجد'}</b><span data-i18n="ui_8ef13d3ef3ca">المديونية</span></div>
+        <div class="rep-pro-metric"><b>${esc(JMSFollow.balance(customer).display)}</b><span>${esc(JMSFollow.balance(customer).label)}</span></div>
       </div>
       <div class="rep-pro-primary">
         <button class="jms-go-customer" type="button" onclick="window.jmsRepGoToCustomer&&window.jmsRepGoToCustomer('${safeId}',this.closest('.rep-pro-card').querySelector('h3').textContent.trim())">🚗 متجه للعميل</button>

@@ -290,7 +290,7 @@ function renderCustomers(){
     const st=customerState(c);
     return `<div class="customer-card">
       <div class="customer-head"><div><h3>${c.name}</h3><p>${c.phone||'-'} · ${c.city||'-'} · ${repName(c.rep_id)}</p></div><span class="badge ${st[1]}">${st[0]}</span></div>
-      <div class="metrics"><div><b>${money(c.debt_balance)}</b><span data-i18n="ui_9d061763061c">مديونية</span></div><div><b>${lastVisit(c.id)||'-'}</b><span data-i18n="ui_f9fd43b0460f">آخر زيارة</span></div><div><b>${c.next_date||'-'}</b><span data-i18n="ui_4c2142366eca">موعد</span></div></div>
+      <div class="metrics"><div><b>${JMSFollow.balance(c).display}</b><span>${JMSFollow.balance(c).label}</span></div><div><b>${lastVisit(c.id)||'-'}</b><span data-i18n="ui_f9fd43b0460f">آخر زيارة</span></div><div><b>${c.next_date||'-'}</b><span data-i18n="ui_4c2142366eca">موعد</span></div></div>
       <div class="customer-actions">
         <button onclick="visit('${c.id}')">تمت الزيارة</button><button onclick="newOrder('${c.id}')">طلب جديد</button><button onclick="appointment('${c.id}')">موعد</button><button onclick="collect('${c.id}')"><span data-i18n=ui_68f752e279d8>تحصيل</span></button><button onclick="note('${c.id}')"><span data-i18n=ui_0be7afd7e65f>ملاحظة</span></button>
       </div>
@@ -300,7 +300,7 @@ function renderCustomers(){
 function visit(cid){const c=db.customers.find(x=>x.id===cid);db.visits.unshift({id:id(),customer_id:cid,rep_id:c.rep_id,date:today(),notes:'تمت الزيارة'});save();renderAll()}
 function newOrder(cid){document.querySelector('[data-page=orders]').click();setTimeout(()=>orderCustomer.value=cid,100)}
 function appointment(cid){let d=prompt('تاريخ الموعد YYYY-MM-DD',today());if(!d)return;let c=db.customers.find(x=>x.id===cid);c.next_date=d;save();renderAll()}
-function collect(cid){let a=Number(prompt('مبلغ التحصيل','0')||0);if(!a)return;let c=db.customers.find(x=>x.id===cid);c.debt_balance=Math.max(0,Number(c.debt_balance||0)-a);db.collections.unshift({id:id(),customer_id:cid,rep_id:c.rep_id,date:today(),amount:a});save();renderAll()}
+function collect(cid){let a=Number(prompt('مبلغ التحصيل','0')||0);if(!a)return;let c=db.customers.find(x=>x.id===cid);if(!JMSFollow.recordPayment(c,a))return alert("أدخل مبلغ تحصيل موجبًا");db.collections.unshift({id:id(),customer_id:cid,rep_id:c.rep_id,date:today(),amount:a});save();renderAll()}
 function note(cid){let n=prompt('ملاحظة العميل');if(!n)return;let c=db.customers.find(x=>x.id===cid);c.notes=[c.notes,n].filter(Boolean).join(' | ');save();renderAll()}
 function openCustomerForm(){
   modalBody.innerHTML=`<h2><span data-i18n=ui_bf5ecb5e2537>إضافة عميل</span></h2><div class="form-grid two"><label><span data-i18n="ui_70771eb8320f">اسم العميل</span><input id="mcName"></label><label><span data-i18n=ui_0b6aa9453dfb>الجوال</span><input id="mcPhone"></label><label><span data-i18n=ui_23ee0d351c7b>المدينة</span><input id="mcCity" value="جدة"></label><label><span data-i18n=ui_4059aaa08477>المندوب</span><select id="mcRep">${db.reps.map(r=>`<option value="${r.id}">${r.name}</option>`).join('')}</select></label><label><span data-i18n=ui_8937faa1e41f>الموقع</span><input id="mcLocation"></label><label><span data-i18n="ui_af813b88a2c9">تصنيف العميل</span><input id="mcCategory" value="عميل"></label></div><br><button class="primary" onclick="saveCustomer()"><span data-i18n=ui_ddfcaf9d0144>حفظ</span></button>`;
@@ -4529,7 +4529,7 @@ askJmsAI = async function(q){
   };
   window.jmsCopyCustomerCard = async function(id){
     const c=(window.db?.customers||[]).find(x=>x.id===id); if(!c) return;
-    const txt=`بطاقة عميل JMS\nالعميل: ${c.name}\nالمندوب: ${rep(c.rep_id)}\nالجوال: ${c.phone||'-'}\nالمدينة: ${c.city||'-'}\nآخر زيارة: ${lastVisitDate(c.id)||'-'}\nالمديونية: ${money(c.debt_balance||0)}\nالإجراء المقترح: ${priorityText(c)}`;
+    const txt=`بطاقة عميل JMS\nالعميل: ${c.name}\nالمندوب: ${rep(c.rep_id)}\nالجوال: ${c.phone||'-'}\nالمدينة: ${c.city||'-'}\nآخر زيارة: ${lastVisitDate(c.id)||'-'}\n${JMSFollow.balance(c).text}\nالإجراء المقترح: ${priorityText(c)}`;
     try{await navigator.clipboard.writeText(txt); alert('تم نسخ بطاقة العميل');}catch(e){prompt('انسخ بطاقة العميل',txt);}
   };
   window.openCustomer360 = function(id){
@@ -4544,7 +4544,7 @@ askJmsAI = async function(q){
       <div class="jms-wow-hero"><h2>ملف العميل 360° — ${c.name}</h2><p data-i18n="ui_d66b850f1daf">نظرة تنفيذية جاهزة للمندوب والإدارة قبل الاتصال أو الزيارة.</p></div>
       <div class="jms-wow-score" style="--score:${score}"><div class="ring"><span>${score}%</span></div><div><b>${priorityText(c)}</b><small data-i18n="ui_dac895090879">تقييم ذكي مبني على الزيارات، المديونية، الطلبات وبيانات التواصل</small></div></div>
       <div class="jms-wow-kpis">
-        <div class="jms-wow-kpi"><b>${money(c.debt_balance||0)}</b><span data-i18n="ui_007006eea04e">مديونية حالية</span></div>
+        <div class="jms-wow-kpi"><b>${JMSFollow.balance(c).display}</b><span>${JMSFollow.balance(c).label}</span></div>
         <div class="jms-wow-kpi"><b>${lastVisitDate(id)||'-'}</b><span data-i18n="ui_f9fd43b0460f">آخر زيارة</span></div>
         <div class="jms-wow-kpi"><b>${orders.length}</b><span data-i18n="ui_f8a847553304">عدد الطلبات</span></div>
         <div class="jms-wow-kpi"><b>${money(totalSales)}</b><span data-i18n="ui_52f1fcac3509">إجمالي المبيعات</span></div>
@@ -4897,7 +4897,7 @@ askJmsAI = async function(q){
   window.jmsPrintAiCommandReport=function(){ const txt=document.getElementById('aiCommandCenter')?.innerText||''; const w=window.open('','_blank'); w.document.write(`<html dir="rtl"><head><title>JMS AI Report</title><style>body{font-family:Tahoma,Arial;line-height:1.9;padding:30px;white-space:pre-line}</style></head><body>${esc(txt)}</body></html>`); w.document.close(); w.print(); };
   window.jmsOpenCustomer360Growth=function(cid){
     const c=(db.customers||[]).find(x=>x.id===cid); if(!c)return; const score=customerAiScore(c); const tasks=buildDailyTasks().filter(t=>t.customer_id===cid); const msg=makeLeadMessage({name:c.name,business_type:c.category,phone:c.phone});
-    modalBody.innerHTML=`<h2 data-i18n="ui_f67a88e9a75f">ملف العميل الذكي 360°</h2><div class="jms-growth-grid"><div class="jms-growth-card"><b>${esc(c.name)}</b><span>${esc(c.category||'عميل')}</span></div><div class="jms-growth-card"><b>${score}%</b><span>${esc(customerAiLabel(c))}</span></div><div class="jms-growth-card"><b>${lastVisitDate(cid)||'-'}</b><span data-i18n="ui_f9fd43b0460f">آخر زيارة</span></div><div class="jms-growth-card"><b>${sar(c.debt_balance||0)}</b><span data-i18n="ui_8ef13d3ef3ca">المديونية</span></div></div><div class="jms-ai-insight"><h3 data-i18n="ui_ee38de2ec372">الإجراء المقترح</h3><ul>${(tasks.length?tasks:[{txt:'متابعة ودية للحفاظ على العلاقة'}]).map(t=>`<li>${esc(t.txt)}</li>`).join('')}</ul></div><label><span data-i18n="ui_b2a705686a7b">رسالة واتساب مقترحة</span><textarea rows="5" id="c360Msg">${esc(msg)}</textarea></label><br><button class="primary" onclick="navigator.clipboard?.writeText(c360Msg.value);alert('تم نسخ الرسالة')" data-i18n="ui_38df2072a74d">نسخ الرسالة</button><button onclick="closeModal()"><span data-i18n=ui_ca90c297b099>إغلاق</span></button>`; modal.classList.remove('hidden');
+    modalBody.innerHTML=`<h2 data-i18n="ui_f67a88e9a75f">ملف العميل الذكي 360°</h2><div class="jms-growth-grid"><div class="jms-growth-card"><b>${esc(c.name)}</b><span>${esc(c.category||'عميل')}</span></div><div class="jms-growth-card"><b>${score}%</b><span>${esc(customerAiLabel(c))}</span></div><div class="jms-growth-card"><b>${lastVisitDate(cid)||'-'}</b><span data-i18n="ui_f9fd43b0460f">آخر زيارة</span></div><div class="jms-growth-card"><b>${JMSFollow.balance(c).display}</b><span>${JMSFollow.balance(c).label}</span></div></div><div class="jms-ai-insight"><h3 data-i18n="ui_ee38de2ec372">الإجراء المقترح</h3><ul>${(tasks.length?tasks:[{txt:'متابعة ودية للحفاظ على العلاقة'}]).map(t=>`<li>${esc(t.txt)}</li>`).join('')}</ul></div><label><span data-i18n="ui_b2a705686a7b">رسالة واتساب مقترحة</span><textarea rows="5" id="c360Msg">${esc(msg)}</textarea></label><br><button class="primary" onclick="navigator.clipboard?.writeText(c360Msg.value);alert('تم نسخ الرسالة')" data-i18n="ui_38df2072a74d">نسخ الرسالة</button><button onclick="closeModal()"><span data-i18n=ui_ca90c297b099>إغلاق</span></button>`; modal.classList.remove('hidden');
   };
   function enrichCustomerCards(){
     document.querySelectorAll('.customer-card').forEach(card=>{
@@ -5192,7 +5192,7 @@ askJmsAI = async function(q){
     const c=db.customers.find(x=>x.id===customerId); if(!c) return;
     const oldRep=c.rep_id, newRep=assignRep.value;
     if(!newRep || oldRep===newRep) return alert('اختر مندوب جديد');
-    c.rep_id=newRep;
+    c.rep_id=newRep;c.sales_rep_id=newRep;
     c.assignment_history ||= [];
     const log={id:uid(),customer_id:c.id,customer_name:c.name,from_rep_id:oldRep,to_rep_id:newRep,reason:assignReason.value||'',by:currentUser?.name||'',at:new Date().toISOString()};
     c.assignment_history.unshift(log); db.assignmentLogs.unshift(log);
@@ -5221,7 +5221,7 @@ askJmsAI = async function(q){
     const to=document.getElementById('bulkTo')?.value;
     if(!ids.length) return alert('حدد العملاء أولًا');
     if(!to) return alert('اختر المندوب الجديد');
-    ids.forEach(cid=>{ const c=db.customers.find(x=>x.id===cid); if(c){ const old=c.rep_id; c.rep_id=to; const log={id:uid(),customer_id:c.id,customer_name:c.name,from_rep_id:old,to_rep_id:to,reason:'نقل جماعي',by:currentUser?.name||'',at:new Date().toISOString()}; c.assignment_history ||= []; c.assignment_history.unshift(log); db.assignmentLogs.unshift(log); } });
+    ids.forEach(cid=>{ const c=db.customers.find(x=>x.id===cid); if(c){ const old=c.rep_id; c.rep_id=to;c.sales_rep_id=to; const log={id:uid(),customer_id:c.id,customer_name:c.name,from_rep_id:old,to_rep_id:to,reason:'نقل جماعي',by:currentUser?.name||'',at:new Date().toISOString()}; c.assignment_history ||= []; c.assignment_history.unshift(log); db.assignmentLogs.unshift(log); } });
     save(); closeModal(); renderAll(); alert('تم نقل '+ids.length+' عميل إلى '+repLabel(to));
   };
 
@@ -5234,7 +5234,7 @@ askJmsAI = async function(q){
       const st=(typeof customerState==='function')?customerState(c):['عميل','ok'];
       const last=(typeof lastVisit==='function')?lastVisit(c.id):'';
       return `<div class="customer-card"><div class="customer-head"><div><h3>${esc(c.name)}</h3><p>${esc(c.phone||'-')} · ${esc(c.city||'-')} · ${esc(repLabel(c.rep_id))}</p></div><span class="badge ${st[1]}">${esc(st[0])}</span></div>
-      <div class="metrics"><div><b>${typeof money==='function'?money(c.debt_balance):Number(c.debt_balance||0)}</b><span data-i18n="ui_9d061763061c">مديونية</span></div><div><b>${esc(last||'-')}</b><span data-i18n="ui_f9fd43b0460f">آخر زيارة</span></div><div><b>${esc(c.next_date||'-')}</b><span data-i18n="ui_4c2142366eca">موعد</span></div></div>
+      <div class="metrics"><div><b>${JMSFollow.balance(c).display}</b><span>${JMSFollow.balance(c).label}</span></div><div><b>${esc(last||'-')}</b><span data-i18n="ui_f9fd43b0460f">آخر زيارة</span></div><div><b>${esc(c.next_date||'-')}</b><span data-i18n="ui_4c2142366eca">موعد</span></div></div>
       <div class="customer-actions">
         <button onclick="visit('${c.id}')">تمت الزيارة</button><button onclick="newOrder('${c.id}')">طلب جديد</button><button onclick="appointment('${c.id}')">موعد</button><button onclick="collect('${c.id}')"><span data-i18n=ui_68f752e279d8>تحصيل</span></button><button onclick="note('${c.id}')"><span data-i18n=ui_0be7afd7e65f>ملاحظة</span></button>
         ${can('edit_customers')?`<button onclick="editCustomerPro('${c.id}')">تعديل العميل</button>`:''}

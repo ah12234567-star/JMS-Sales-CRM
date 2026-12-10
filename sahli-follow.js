@@ -2,7 +2,7 @@
   const day = 86400000;
   const today = () => new Date(Date.now()+3*3600000).toISOString().slice(0,10);
   const age = date => date ? Math.max(0,(Date.parse(today())-Date.parse(date))/day) : null;
-  const english = () => document.documentElement.lang?.startsWith('en');
+  const english = () => typeof document!=='undefined'&&document.documentElement.lang?.startsWith('en');
   const t = (ar,en) => english()?en:ar;
   const labels = () => [t('نشط','Active'),t('يحتاج متابعة','Follow up'),t('يحتاج زيارة','Visit needed'),t('آخر شراء قبل أكثر من 90 يومًا','Last purchase over 90 days ago'),t('بدون تاريخ فاتورة','No invoice date')];
   function tier(n){return n==null?4:n<=30?0:n<=60?1:n<=90?2:3}
@@ -15,13 +15,37 @@
     const valid=/^\d{4}-\d{2}-\d{2}$/.test(date);
     return '<div style="padding:7px 0;border-top:1px solid #dbe5ed"><strong>'+title+'</strong> · '+cash(value)+'<br>'+(valid?'<bdi>'+date+'</bdi> · '+age(date)+t(' يوم',' days'):t('لا يوجد تاريخ مسجل','No date recorded'))+'</div>';
   }
+  function balance(c){
+    const raw=Number(c.debt_balance)||0,credit=Math.max(0,Number(c.advance_balance)||0,-raw),debt=Math.max(0,raw);
+    const label=credit?t('له رصيد','Customer credit'):debt?t('عليه مديونية','Amount due'):t('لا يوجد رصيد','No balance');
+    const value=credit||debt;
+    const display=value.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:credit?4:2})+t(' ر.س',' SAR');
+    return {credit,debt,label,display,text:label+' '+display};
+  }
   function details(c){
     if(!c.sahli_imported_at)return '';
     const s=status(c);
-    return '<section style="grid-column:1/-1;background:#f8fafc;padding:10px 12px;border-radius:12px;font-size:13px;line-height:1.6;color:#193450"><strong style="display:inline-block;padding:3px 10px;margin-bottom:6px;border-radius:14px;background:'+s.bg+';color:'+s.color+'">'+s.label+'</strong> · '+t('المديونية ','Debt ')+cash(c.debt_balance)+(c.advance_balance>0?' · '+t('دائن ','Credit ')+cash(c.advance_balance):'')+line(t('آخر فاتورة','Last invoice'),c.last_invoice_date,c.last_invoice_amount)+line(t('آخر سداد','Last payment'),c.last_payment_date,c.last_payment_amount)+'</section>';
+    return '<section style="grid-column:1/-1;background:#f8fafc;padding:10px 12px;border-radius:12px;font-size:13px;line-height:1.6;color:#193450"><strong style="display:inline-block;padding:3px 10px;margin-bottom:6px;border-radius:14px;background:'+s.bg+';color:'+s.color+'">'+s.label+'</strong> · '+balance(c).text+line(t('آخر فاتورة','Last invoice'),c.last_invoice_date,c.last_invoice_amount)+line(t('آخر سداد','Last payment'),c.last_payment_date,c.last_payment_amount)+'</section>';
   }
   function contact(c,visit){
     return [visit,c.last_invoice_date].map(d=>String(d||'').slice(0,10)).filter(d=>/^\d{4}-\d{2}-\d{2}$/.test(d)).sort().pop()||'';
   }
-  window.JMSFollow={contact,today,age,tier,status,details,labels,t,cash};
+  function recordPayment(c,value){
+    if(!Number.isFinite(value)||value<=0)return false;
+    const {debt,credit}=balance(c);
+    const prior=debt||(!credit&&c.debt_age_bucket==='zeroed_small'?Number(c.debt_zeroed_under_500_original)||0:0);
+    const net=Number((prior-credit-value).toFixed(4));
+    c.debt_balance=Math.max(0,net);
+    c.advance_balance=Math.max(0,-net);
+    c.account_balance_type=net<0?'advance':net>0?'debt':'clear';
+    delete c.debt_zeroed_under_500_original;
+    if(net<=0){
+      c.debt_overdue=false;
+      c.debt_age_bucket=c.account_balance_type;
+      c.debt_age_label=net<0?'له رصيد':'لا يوجد رصيد';
+    }
+    c.updated_at=new Date().toISOString();
+    return true;
+  }
+  window.JMSFollow={recordPayment,balance,contact,today,age,tier,status,details,labels,t,cash};
 })();

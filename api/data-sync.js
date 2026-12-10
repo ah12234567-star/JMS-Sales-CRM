@@ -9,6 +9,7 @@ function norm(v){return clean(v).toLowerCase().replace(/[\u064B-\u065F\u0670]/g,
 function zeroSmallCustomerDebt(item){
   if(!item)return item;
   const balance=Number(item.debt_balance||0);
+  if(balance<0)return {...item,debt_balance:0,advance_balance:-balance,account_balance_type:'advance',debt_overdue:false};
   if(balance>0&&balance<500){
     return {
       ...item,
@@ -113,7 +114,7 @@ export default async function handler(req,res){
       });
       if(report){
         res.setHeader('Cache-Control','private, no-store');
-        const fields=['rep_id','name','account_code','debt_balance','last_invoice_date','last_invoice_amount','last_payment_date','last_payment_amount','sahli_imported_at'];
+        const fields=['rep_id','name','account_code','debt_balance','advance_balance','last_invoice_date','last_invoice_amount','last_payment_date','last_payment_amount','sahli_imported_at'];
         return json(res,200,{ok:true,reps:reps.map(({id,name})=>({id,name})),customers:out.customers.filter(c=>!c.deleted_at&&!c.deleted&&c.status!=='deleted').map(c=>Object.fromEntries(fields.map(k=>[k,c[k]])))});
       }
       for(const key of ['quotes','visits','orders','collections']){
