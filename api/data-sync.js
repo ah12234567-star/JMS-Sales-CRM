@@ -101,6 +101,16 @@ export default async function handler(req,res){
         return item;
       }).filter(x=>ownedBy(auth,x));
 
+      // Only suppress a verified duplicate when its primary is also visible.
+      const visible=new Map(out.customers.map(c=>[String(c.id),c]));
+      out.linkedCustomerIds=[];
+      out.customers=out.customers.filter(c=>{
+        const primary=visible.get(String(c.jms_duplicate_of||''));
+        if(!primary||primary===c||primary.jms_duplicate_of||primary.rep_id!==c.rep_id||
+           !primary.account_code||c.account_code||primary.name!==c.name||Number(c.debt_balance||0)!==0)return true;
+        out.linkedCustomerIds.push(String(c.id));
+        return false;
+      });
       if(report){
         res.setHeader('Cache-Control','private, no-store');
         const fields=['rep_id','name','account_code','debt_balance','last_invoice_date','last_invoice_amount','last_payment_date','last_payment_amount','sahli_imported_at'];
@@ -125,9 +135,12 @@ export default async function handler(req,res){
       const body=await readBody(req),data=body?.data||{},result={};
       for(const [key,table] of Object.entries(TABLES)){
         const source=Array.isArray(data[key])?data[key]:[];
-        const normalized=source.map(x=>{
+        if(!source.length){result[key]=0;continue;}
+        const linked=key==='customers'?new Set((await supabase('jms_customers?select=id&data->>jms_duplicate_of=not.is.null')).map(row=>String(row.id))):new Set();
+        const normalized=source.filter(x=>!linked.has(String(x?.id))).map(x=>{
           const mapped={...x,rep_id:repFromKeys(x,resolve)||clean(x?.rep_id)};
 
+          if(key==='customers')delete mapped.jms_duplicate_of;
           return key==='customers'?zeroSmallCustomerDebt(mapped):mapped;
         });
         const allowed=normalized.filter(x=>x&&x.id&&ownedBy(auth,x)).slice(0,1000);

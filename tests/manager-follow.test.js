@@ -33,3 +33,18 @@ test('report groups, missing dates, escaped names and rep lookup',()=>{
  assert.match(html,/&#60;script&#62;/);
  assert.doesNotMatch(ctx.window.report(reps[0],rows,'imported'),/&#60;script&#62;/);
 });
+test('linked empty customer appears once and stale devices cannot overwrite the link',async()=>{
+ const ctx={authFromRequest:()=>({role:'admin'}),json:(_,code,body)=>({code,body}),readBody:req=>req.body,console,supabase:async path=>{
+   if(path.startsWith('jms_users'))return [{id:'r',data:{role:'rep',name:'Rep'}}];
+   if(path.includes('jms_duplicate_of='))return [{id:'2'}];
+   if(path.startsWith('jms_customers'))return [{id:'1',data:{rep_id:'r',name:'A',account_code:'9',last_invoice_date:'2026-06-25'}},{id:'2',data:{rep_id:'r',name:'A',jms_duplicate_of:'1'}},{id:'3',data:{rep_id:'r',name:'A'}}];
+   return [];
+ }};
+ vm.runInNewContext(src('api/data-sync.js').replace(/^import .*$/gm,'').replace('export default ',''),ctx);
+ const res={setHeader(){}};
+ const report=await ctx.handler({method:'GET',query:{view:'rep-follow'}},res);
+ assert.equal(report.body.customers.length,2);
+ assert.equal(report.body.customers[0].last_invoice_date,'2026-06-25');
+ const post=await ctx.handler({method:'POST',body:{data:{customers:[{id:'2'}]}}},res);
+ assert.equal(post.body.count.customers,0);
+});

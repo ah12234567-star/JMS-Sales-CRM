@@ -51,7 +51,12 @@
     if(!navigator.onLine){syncStatus('local','لا يوجد اتصال بالإنترنت');return false}
     if(!token()){syncStatus('local','سجّل الدخول لمزامنة البيانات');return false}
     busy=true;
-    try{const r=await fetch('/api/data-sync',{headers:headers()});if(r.status===401){syncStatus('local','انتهت الجلسة، سجّل الدخول للمزامنة');return false}if(!r.ok)throw new Error('HTTP '+r.status);const out=await r.json();const before=visibleSnapshot();for(const k of KEYS)merge(k,out.data?.[k]||[]);const d=getDb();if(d&&Array.isArray(out.data?.reps)){for(const rep of out.data.reps){if(!rep?.id)continue;for(const key of ['users','reps']){d[key] ||= [];const i=d[key].findIndex(u=>String(u.id)===String(rep.id));if(i<0)d[key].push({...rep});else d[key][i]={...d[key][i],...rep};}}}saveLocal();if(before!==visibleSnapshot()){renderPending=true;renderWhenIdle();}syncStatus('cloud','تم تحديث البيانات من الخادم');openRequestedQuote(out.data?.quotes);return true}catch(e){syncStatus('error','تعذر تحديث البيانات من الخادم');console.warn('JMS authenticated cloud pull failed',e);return false}finally{busy=false}
+    try{const r=await fetch('/api/data-sync',{headers:headers()});if(r.status===401){syncStatus('local','انتهت الجلسة، سجّل الدخول للمزامنة');return false}if(!r.ok)throw new Error('HTTP '+r.status);const out=await r.json();const before=visibleSnapshot();for(const k of KEYS)merge(k,out.data?.[k]||[]);const d=getDb();
+    if(d&&Array.isArray(out.data?.linkedCustomerIds)&&out.data.linkedCustomerIds.length){
+      const linked=new Set(out.data.linkedCustomerIds.map(String));
+      d.customers=(d.customers||[]).filter(c=>!linked.has(String(c.id)));
+    }
+    if(d&&Array.isArray(out.data?.reps)){for(const rep of out.data.reps){if(!rep?.id)continue;for(const key of ['users','reps']){d[key] ||= [];const i=d[key].findIndex(u=>String(u.id)===String(rep.id));if(i<0)d[key].push({...rep});else d[key][i]={...d[key][i],...rep};}}}saveLocal();if(before!==visibleSnapshot()){renderPending=true;renderWhenIdle();}syncStatus('cloud','تم تحديث البيانات من الخادم');openRequestedQuote(out.data?.quotes);return true}catch(e){syncStatus('error','تعذر تحديث البيانات من الخادم');console.warn('JMS authenticated cloud pull failed',e);return false}finally{busy=false}
   }
   async function push(){
     if(busy||!navigator.onLine||!token())return false;const d=getDb();if(!d)return false;busy=true;
