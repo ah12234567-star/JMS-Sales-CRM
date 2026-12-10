@@ -6,20 +6,28 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const norm=v=>String(v||'').replace(/[أإآ]/g,'ا').replace(/[ة]/g,'ه').replace(/[ـً-ْ]/g,'').trim().toLowerCase();
 const amount=n=>n==null?'—':Number(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const valid=s=>/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))?s:'';
-const tiers=['نشط','يحتاج متابعة','يحتاج زيارة','آخر شراء قبل أكثر من 90 يومًا','بدون تاريخ مسجل'];
-const ranges=['حتى 30 يومًا','31 إلى 60 يومًا','61 إلى 90 يومًا','بحسب آخر فاتورة مسجلة','آخر فاتورة غير معروفة'];
+const tiers=['نشط','يحتاج متابعة','يحتاج زيارة','متوقف عن الشراء','بدون تاريخ فاتورة'];
+const ranges=['حتى 30 يومًا','31 إلى 60 يومًا','61 إلى 90 يومًا','أكثر من 90 يومًا','آخر فاتورة غير معروفة'];
 const creditAmount=n=>Number(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:4});
 function summary(rows){
  const list=rows.map(c=>{
    const invoice=valid(c.last_invoice_date),payment=valid(c.last_payment_date);
    const days=JMSFollow.age(invoice),paid=JMSFollow.age(payment);
    return {name:c.name,code:c.account_code,invoice,payment,days,paid,iv:c.last_invoice_amount,pv:c.last_payment_amount,...JMSFollow.balance(c),tier:JMSFollow.tier(days)};
- }).sort((a,b)=>(b.days??-1)-(a.days??-1));
+ }).sort((a,b)=>a.tier-b.tier||(b.days??-1)-(a.days??-1));
  const debtors=list.filter(c=>c.debt>0).sort((a,b)=>b.debt-a.debt);
  return {list,debtors,total:debtors.reduce((s,c)=>s+c.debt,0),counts:tiers.map((_,i)=>list.filter(c=>c.tier===i).length)};
 }
 function table(rows){
  return '<div class="scroll"><table><thead><tr>'+['العميل','عليه مديونية','له رصيد','آخر فاتورة','قيمتها','منذ (يوم)','آخر سداد','قيمته','منذ (يوم)','حالة الشراء'].map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.map(c=>'<tr><td>'+esc(c.name)+'<small>'+esc(c.code)+'</small></td>'+[c.debt?amount(c.debt):'—',c.credit?creditAmount(c.credit):'—',c.invoice||'—',c.invoice?amount(c.iv):'—',c.days??'—',c.payment||'—',c.payment?amount(c.pv):'—',c.paid??'—'].map(x=>'<td dir="ltr">'+esc(x)+'</td>').join('')+'<td><span class="t'+c.tier+'">'+tiers[c.tier]+'</span></td></tr>').join('')+'</tbody></table></div>';
+}
+function grouped(rows){
+ return tiers.map((label,i)=>{
+   const members=rows.filter(c=>c.tier===i);
+   if(!members.length)return '';
+   const heading=label+' · '+ranges[i]+' · عدد العملاء '+members.length;
+   return table(members).replace('<thead>','<thead><tr class="group"><th colspan="10" class="t'+i+'">'+heading+'</th></tr>');
+ }).join('');
 }
 function report(rep,all,scope,filter=-1){
  const imported=all.filter(c=>c.sahli_imported_at);
@@ -32,21 +40,20 @@ function report(rep,all,scope,filter=-1){
  const dates=imported.map(c=>Date.parse(c.sahli_imported_at)).filter(Number.isFinite);
  const coverage='<p>بيانات سهلي متوفرة لـ '+imported.length+' من '+all.length+' عميلًا'+(dates.length?' · آخر استيراد '+new Date(Math.max(...dates)+10800000).toISOString().slice(0,10):' · لم تُستورد الفواتير والدفعات بعد')+'</p>';
  if(!list.length)return title+coverage+'<p>لا يوجد عملاء في النطاق المختار.</p>';
- const totals='<div class="statsRow">'+kpi('عدد العملاء',list.length)+kpi('إجمالي المديونية',amount(total))+kpi('عملاء عليهم مديونية',debtors.length)+'<button class="creditFilter" type="button" data-tier="5" aria-pressed="false">لهم رصيد ('+credits.length+')<b>'+totalCredit(credits)+'</b></button>'+kpi('بدون تاريخ سداد مسجل',list.filter(c=>!c.payment).length)+'</div>';
+ const totals='<div class="statsRow">'+kpi('عدد العملاء',list.length)+kpi('إجمالي المديونية',amount(total))+'<button class="debtFilter" type="button" data-tier="6" aria-pressed="false">عملاء عليهم مديونية<b>'+debtors.length+'</b></button>'+'<button class="creditFilter" type="button" data-tier="5" aria-pressed="false">لهم رصيد ('+credits.length+')<b>'+totalCredit(credits)+'</b></button>'+kpi('بدون تاريخ سداد مسجل',list.filter(c=>!c.payment).length)+'</div>';
  const buttons='<div class="heading"><h3>حالة العملاء حسب آخر شراء</h3><button type="button" data-tier="-1" aria-pressed="'+(filter===-1)+'">عرض الكل ('+list.length+')</button></div>'+
  '<div class="statsRow filters">'+tiers.map((x,i)=>'<button type="button" class="t'+i+'" data-tier="'+i+'" aria-pressed="'+(filter===i)+'">'+x+'<small>'+ranges[i]+'</small><b>'+counts[i]+' · '+(counts[i]*100/list.length).toFixed(1)+'%</b></button>').join('')+'</div>';
- if(filter>=0&&filter<=tiers.length){
-   const rows=filter===5?credits:list.filter(c=>c.tier===filter);
-   return title+coverage+buttons+'<section class="results" aria-live="polite"><h3>'+(filter===5?'عملاء لهم رصيد':tiers[filter])+' · عدد العملاء '+rows.length+' · إجمالي المديونية '+amount(rows.reduce((s,c)=>s+c.debt,0))+' ريال · لهم رصيد '+totalCredit(rows)+' ريال</h3>'+
-     (rows.length?table(rows):'<p>لا يوجد عملاء في هذا التصنيف.</p>')+'</section>';
+ if(filter>=0&&filter<=6){
+   const rows=filter===6?debtors:filter===5?credits:list.filter(c=>c.tier===filter);
+   return title+coverage+buttons+'<section class="results" aria-live="polite"><h3>'+(filter===6?'التحصيل بحسب المديونية':filter===5?'عملاء لهم رصيد':tiers[filter])+' · عدد العملاء '+rows.length+' · إجمالي المديونية '+amount(rows.reduce((s,c)=>s+c.debt,0))+' ريال · لهم رصيد '+totalCredit(rows)+' ريال</h3>'+
+     (rows.length?(filter>=5?grouped(rows):table(rows)):'<p>لا يوجد عملاء في هذا التصنيف.</p>')+'</section>';
  }
  return title+coverage+totals+buttons+
  '<h3>أولويات المتابعة</h3>'+
  (top?'<p>أعلى مديونية لدى '+esc(top.name)+' بمبلغ '+amount(top.debt)+' ريال، وتمثل '+(100*top.debt/total).toFixed(1)+'% من الإجمالي. '+(top.payment?'آخر سداد مسجل قبل '+top.paid+' يومًا.':'لا يوجد تاريخ سداد مسجل.')+'</p>':'')+
  (counts[3]?'<p>مضى أكثر من 90 يومًا على آخر شراء لـ '+counts[3]+' من العملاء. ابدأ بالتواصل مع '+list.filter(c=>c.tier===3).slice(0,3).map(c=>esc(c.name)).join('، ')+'.</p>':'')+
  '<p>حالة الشراء مبنية على تاريخ الفاتورة. تحديد التأخر في السداد يحتاج إلى تاريخ الاستحقاق. الرمز «—» يعني أن البيانات غير متوفرة.</p>'+
- (top?'<h3>التحصيل بحسب المديونية</h3>'+table(debtors):'')+
- '<h3>تفاصيل العملاء · الأقدم شراءً أولًا</h3>'+table(list);
+ grouped(list);
 }
 const css=`
 :host{direction:rtl;font:14px Arial,sans-serif;color:#163650}
@@ -64,12 +71,14 @@ button:focus-visible{outline:3px solid #227cb2;outline-offset:2px}
 .creditFilter{flex:1 1 130px;background:#dcfce7;color:#166534;border-color:#86cf9d;text-align:right}.creditFilter:hover{border-color:#166534}
 .statsRow div,.filters button{flex:1 1 130px;padding:12px;background:#eaf2fa;border-radius:12px}
 b,small{display:block;margin-top:5px}b{font-size:20px}small{font-size:12px;opacity:.85}
-.scroll{overflow:auto}table{width:100%;font:13px Arial;border-collapse:collapse;text-align:center}
+.debtFilter{flex:1 1 130px;text-align:right;background:#eaf2fa}
+.group th{text-align:right;font-size:15px;padding:10px 12px}
+.scroll{overflow:auto;margin-top:14px}table{width:100%;font:13px Arial;border-collapse:collapse;text-align:center}
 th,td{padding:9px 6px;white-space:nowrap}th{background:#193d5b;color:white}td:first-child{text-align:right;white-space:normal;min-width:170px}
 td:nth-child(3){color:#11675e;font-weight:bold}tr:nth-child(even){background:#f4f8fa}span{border-radius:7px;padding:4px}
 .t0{background:#d9f7e6!important;color:#145737}.t1{background:#fff3be!important;color:#735707}.t2{background:#ffe7cf!important;color:#924511}.t3{background:#ffe4e3!important;color:#942e36}.t4{background:#eef1f5!important;color:#415064}
 @page{size:A4 landscape;margin:10mm}
-@media print{.heading button,.filters:has(button[aria-pressed=true]),.heading:has(button[aria-pressed=false]){display:none}body{font:13px Arial;color:#163650;print-color-adjust:exact}nav{display:none}.scroll{overflow:visible}table{font-size:11px}td,th{padding:4px}td:last-child,th{white-space:normal}td:nth-child(3){color:#11675e;font-weight:bold}tr,.statsRow{break-inside:avoid}h3{break-after:avoid}}
+@media print{thead{display:table-header-group;break-after:avoid}.group th{font-size:13px;padding:6px}.heading button,.filters:has(button[aria-pressed=true]),.heading:has(button[aria-pressed=false]){display:none}body{font:13px Arial;color:#163650;print-color-adjust:exact}nav{display:none}.scroll{overflow:visible}table{font-size:11px}td,th{padding:4px}td:last-child,th{white-space:normal}td:nth-child(3){color:#11675e;font-weight:bold}tr,.statsRow{break-inside:avoid}h3{break-after:avoid}}
 `;
 function matches(q,reps){
  const words=norm(q).split(/[^\p{L}\p{N}]+/u);

@@ -68,7 +68,15 @@ test('Othman purchase cards filter every row, including customers without debts'
    assert.ok(!html.includes('outside scope'));
    assert.ok(html.includes('إجمالي المديونية 900.00'));
  });
- assert.ok(render(-1).includes('عرض الكل (67)'));
+ rows.reverse();
+ const full=render(-1);
+ assert.ok(full.includes('عرض الكل (67)'));
+ for(const filter of [-1,6]){
+   const html=render(filter);
+   const actual=Array.from(html.matchAll(/<td>account-(\d)-/g),m=>Number(m[1]));
+   assert.deepEqual(actual,counts.flatMap((n,i)=>Array(filter===6?1:n).fill(i)));
+   assert.equal(html.split('<tr class="group">').length-1,5);
+ }
  assert.ok(ctx.window.report({name:'عثمان'},rows,'all',4).includes('outside scope'));
  assert.ok(ctx.window.report({name:'عثمان'},[rows[0]],'all',3).includes('لا يوجد عملاء في هذا التصنيف'));
 });
