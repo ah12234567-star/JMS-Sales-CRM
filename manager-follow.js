@@ -13,13 +13,13 @@ function summary(rows){
  const list=rows.map(c=>{
    const invoice=valid(c.last_invoice_date),payment=valid(c.last_payment_date);
    const days=JMSFollow.age(invoice),paid=JMSFollow.age(payment);
-   return {name:c.name,code:c.account_code,invoice,payment,days,paid,iv:c.last_invoice_amount,pv:c.last_payment_amount,...JMSFollow.balance(c),tier:JMSFollow.tier(days)};
+   return {name:c.name,code:c.account_code,invoice,payment,days,paid,iv:c.last_invoice_amount,pv:c.last_payment_amount,rolling:c.receipt_history?.complete?c.receipt_history.amount30:null,...JMSFollow.balance(c),tier:JMSFollow.tier(days)};
  }).sort((a,b)=>a.tier-b.tier||(b.days??-1)-(a.days??-1));
  const debtors=list.filter(c=>c.debt>0).sort((a,b)=>b.debt-a.debt);
  return {list,debtors,total:debtors.reduce((s,c)=>s+c.debt,0),counts:tiers.map((_,i)=>list.filter(c=>c.tier===i).length)};
 }
 function table(rows){
- return '<div class="scroll"><table><thead><tr>'+['العميل','عليه مديونية','له رصيد','آخر فاتورة','قيمتها','منذ (يوم)','آخر سداد','قيمته','منذ (يوم)','حالة الشراء'].map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.map(c=>'<tr><td>'+esc(c.name)+'<small>'+esc(c.code)+'</small></td>'+[c.debt?amount(c.debt):'—',c.credit?creditAmount(c.credit):'—',c.invoice||'—',c.invoice?amount(c.iv):'—',c.days??'—',c.payment||'—',c.payment?amount(c.pv):'—',c.paid??'—'].map(x=>'<td dir="ltr">'+esc(x)+'</td>').join('')+'<td><span class="t'+c.tier+'">'+tiers[c.tier]+'</span></td></tr>').join('')+'</tbody></table></div>';
+ return '<div class="scroll"><table><thead><tr>'+['العميل','آخر تحصيل','قيمة آخر تحصيل','تحصيل آخر 30 يوم','المديونية الحالية','له رصيد','آخر فاتورة','قيمتها','منذ (يوم)','حالة الشراء'].map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.map(c=>'<tr><td>'+esc(c.name)+'<small>'+esc(c.code)+'</small></td>'+[c.payment||'—',c.payment?amount(c.pv):'—',amount(c.rolling),amount(c.debt),c.credit?creditAmount(c.credit):'—',c.invoice||'—',c.invoice?amount(c.iv):'—',c.days??'—'].map(x=>'<td dir="ltr">'+esc(x)+'</td>').join('')+'<td><span class="t'+c.tier+'">'+tiers[c.tier]+'</span></td></tr>').join('')+'</tbody></table></div>';
 }
 function grouped(rows){
  return tiers.map((label,i)=>{
@@ -29,31 +29,31 @@ function grouped(rows){
    return table(members).replace('<thead>','<thead><tr class="group"><th colspan="10" class="t'+i+'">'+heading+'</th></tr>');
  }).join('');
 }
-const reviewHeaders=['العميل','رقم الحساب','عليه مديونية','آخر فاتورة','قيمتها','آخر سداد','قيمته','حالة الشراء','تمت المراجعة','موعد السداد المتوقع','ملاحظات المندوب'];
+const reviewHeaders=['العميل','رقم الحساب','المديونية الحالية','آخر فاتورة','قيمتها','آخر تحصيل','قيمة آخر تحصيل','تحصيل آخر 30 يوم','حالة الشراء','تمت المراجعة','موعد السداد المتوقع','ملاحظات المندوب'];
 function reviewData(rep,all,scope){
- const {list}=summary(all.filter(c=>String(c.rep_id)===String(rep.id)&&(scope!=='imported'||c.sahli_imported_at)));
- const rows=list.filter(c=>c.debt>0).map(c=>[String(c.name||''),String(c.code||''),c.debt,c.invoice||'',c.iv??'',c.payment||'',c.pv??'',tiers[c.tier],'','','']);
+ const {list}=summary(all.filter(c=>String(c.rep_id)===String(rep.id)&&(scope!=='imported'||(c.sahli_imported_at||c.receipt_history))));
+ const rows=list.filter(c=>c.debt>0).map(c=>[String(c.name||''),String(c.code||''),c.debt,c.invoice||'',c.iv??'',c.payment||'',c.pv??'',c.rolling??'',tiers[c.tier],'','','']);
  return {rows,title:'مراجعة الديون · '+rep.name+' · '+JMSFollow.today()+' · '+(scope==='imported'?'عملاء سهلي':'كل العملاء'),total:rows.reduce((sum,r)=>sum+r[2],0)};
 }
 function reviewHtml({rows,title,total}){
  return '<div class="heading"><h2>'+esc(title)+'</h2><button data-tier="-1">عرض الكل</button></div>'+
  '<h3>عدد العملاء '+rows.length+' · إجمالي المديونية '+amount(total)+' ريال</h3>'+
  (rows.length?'<div class="scroll"><table class="review"><thead><tr>'+reviewHeaders.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+
- rows.map(r=>'<tr>'+r.map((v,i)=>'<td>'+(i===8?'□':v===''?(i>8?'':'—'):esc([2,4,6].includes(i)?amount(v):v))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>':'<p>لا توجد مديونيات في النطاق المختار.</p>');
+ rows.map(r=>'<tr>'+r.map((v,i)=>'<td>'+(i===9?'□':v===''?(i>9?'':'—'):esc([2,4,6,7].includes(i)?amount(v):v))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>':'<p>لا توجد مديونيات في النطاق المختار.</p>');
 }
 function reviewFile({rows,title,total}){
  const book=XLSX.utils.book_new();
  const sheet=XLSX.utils.aoa_to_sheet([[title],['عدد العملاء',rows.length,'إجمالي المديونية بالريال',total],reviewHeaders,...rows]);
- sheet['!cols']=[46,18,23,17,15,17,15,23,18,23,42].map(wch=>({wch}));
- sheet['!merges']=[XLSX.utils.decode_range('A1:K1')];
- sheet['!autofilter']={ref:'A3:K'+(rows.length+3)};
+ sheet['!cols']=[46,18,23,17,15,17,15,18,23,18,23,42].map(wch=>({wch}));
+ sheet['!merges']=[XLSX.utils.decode_range('A1:L1')];
+ sheet['!autofilter']={ref:'A3:L'+(rows.length+3)};
  book.Workbook={Views:[{RTL:true}]};
  XLSX.utils.book_append_sheet(book,sheet,'مراجعة الديون');
  return XLSX.write(book,{type:'array',bookType:'xlsx'});
 }
 function report(rep,all,scope,filter=-1){
  if(filter===6)return reviewHtml(reviewData(rep,all,scope));
- const imported=all.filter(c=>c.sahli_imported_at);
+ const imported=all.filter(c=>(c.sahli_imported_at||c.receipt_history));
  const {list,debtors,total,counts}=summary(scope==='imported'?imported:all);
  const top=debtors[0];
  const credits=list.filter(c=>c.credit>0).sort((a,b)=>b.credit-a.credit);
@@ -61,7 +61,10 @@ function report(rep,all,scope,filter=-1){
  const kpi=(title,value,style='')=>'<div class="'+style+'">'+title+'<b>'+value+'</b></div>';
  const title='<h2>تقرير متابعة العملاء والتحصيل · '+esc(rep.name)+'</h2><p>شركة جدة النموذجية للصناعة　 |　 '+JMSFollow.today()+'　 |　 '+(scope==='imported'?'عملاء سهلي':'كل العملاء')+'　 |　 المبالغ بالريال السعودي</p>';
  const dates=imported.map(c=>Date.parse(c.sahli_imported_at)).filter(Number.isFinite);
- const coverage='<p>بيانات سهلي متوفرة لـ '+imported.length+' من '+all.length+' عميلًا'+(dates.length?' · آخر استيراد '+new Date(Math.max(...dates)+10800000).toISOString().slice(0,10):' · لم تُستورد الفواتير والدفعات بعد')+'</p>';
+ const historyRows=all.filter(c=>c.receipt_history);
+ const cutoff=historyRows[0]?.receipt_history.asof;
+ const receiptsNote=cutoff?'<p>تحصيل آخر 30 يوم حتى '+esc(cutoff)+' · مجموع الحسابات ذات الفترة المكتملة '+amount(list.reduce((v,c)=>v+(Number(c.rolling)||0),0))+' ريال · — تعني أن الكشف لا يغطي الفترة لهذا الحساب.</p>':'<p>استورد كشف حساب تفصيلي لعرض تحصيل آخر 30 يوم.</p>';
+ const coverage=receiptsNote+'<p>بيانات سهلي متوفرة لـ '+imported.length+' من '+all.length+' عميلًا'+(dates.length?' · آخر استيراد '+new Date(Math.max(...dates)+10800000).toISOString().slice(0,10):' · لم تُستورد الفواتير والدفعات بعد')+'</p>';
  if(!list.length)return title+coverage+'<p>لا يوجد عملاء في النطاق المختار.</p>';
  const totals='<div class="statsRow">'+kpi('عدد العملاء',list.length)+kpi('إجمالي المديونية',amount(total))+'<button class="debtFilter" type="button" data-tier="6" aria-pressed="false">مراجعة الديون<small>عملاء عليهم مديونية</small><b>'+debtors.length+'</b></button>'+'<button class="creditFilter" type="button" data-tier="5" aria-pressed="false">لهم رصيد ('+credits.length+')<b>'+totalCredit(credits)+'</b></button>'+kpi('بدون تاريخ سداد مسجل',list.filter(c=>!c.payment).length)+'</div>';
  const buttons='<div class="heading"><h3>حالة العملاء حسب آخر شراء</h3><button type="button" data-tier="-1" aria-pressed="'+(filter===-1)+'">عرض الكل ('+list.length+')</button></div>'+
@@ -115,14 +118,16 @@ async function openReport(question=''){
  const host=document.createElement('div');host.style.padding='0 16px 20px';
  dlg.append(host);document.body.append(dlg);
  const root=host.attachShadow({mode:'open'});
- root.innerHTML='<style>'+css+'</style><nav><select aria-label="المندوب"><option value="">اختر المندوب</option></select><select aria-label="نطاق التقرير"><option value="all">كل العملاء</option><option value="imported">عملاء سهلي فقط</option></select><button disabled>طباعة / حفظ PDF</button><button>إغلاق</button><button id="reload">تحديث التقرير</button><button hidden id="shareDebt">مشاركة كشف الديون</button><button hidden id="xlsDebt">تنزيل Excel</button><small role="status"></small></nav><main>جارٍ تحميل التقرير…</main>';
+ root.innerHTML='<style>'+css+'</style><nav><select aria-label="المندوب"><option value="">اختر المندوب</option></select><select aria-label="نطاق التقرير"><option value="all">كل العملاء</option><option value="imported">عملاء سهلي فقط</option></select><button disabled>طباعة / حفظ PDF</button><button>إغلاق</button><button type="button" id="importStatement" disabled>استيراد كشف سهلي</button><input id="statementFile" type="file" accept=".xlsx,.xls" hidden><button id="reload">تحديث التقرير</button><button hidden id="shareDebt">مشاركة كشف الديون</button><button hidden id="xlsDebt">تنزيل Excel</button><small role="status"></small></nav><main>جارٍ تحميل التقرير…</main>';
  const [rep,scope]=root.querySelectorAll('select'),[print,close]=root.querySelectorAll('button'),body=root.querySelector('main');
  const active=()=>dlg.open&&manager()&&token()===session;
  close.onclick=()=>dlg.close();dlg.showModal();
  const timer=setInterval(()=>{if(!active())dlg.close()},500);
  const reload=root.querySelector('#reload'),status=root.querySelector('small');
  const share=root.querySelector('#shareDebt'),download=root.querySelector('#xlsDebt');
- let fresh=false;
+ let fresh=false, importing=false;
+ const importer=root.querySelector('#importStatement'),file=root.querySelector('#statementFile');
+ importer.onclick=()=>file.click();
  let cycle,loaded=false,tierNow=-1,serial=0;
  const refresh=async()=>{
  if(!active())return;
@@ -147,11 +152,23 @@ async function openReport(question=''){
      tierNow=filter;
      const selected=data.reps.find(r=>String(r.id)===rep.value);
      print.disabled=!selected||!fresh;
+     importer.disabled=!selected||!fresh||importing;
+     file.onchange=async()=>{
+       if(!active()||!selected||importing||!fresh)return;
+       importing=true;importer.disabled=true;rep.disabled=true;
+       try{
+         if(await JMSStatement.selectFile(file,selected.id,selected.name,data.customers,session)){
+           await refresh();
+           if(active())alert('تم حفظ كشف سهلي.');
+         }
+       }catch(error){if(active())alert(error.message)}
+       finally{importing=false;rep.disabled=false;importer.disabled=!fresh||!rep.value}
+     };
      share.hidden=download.hidden=!selected||filter!==6;
      share.disabled=download.disabled=true;
      if(!selected){body.textContent='اختر المندوب لعرض تقرير المتابعة والتحصيل.';return}
      const all=data.customers.filter(c=>String(c.rep_id)===rep.value);
-     if(reset)scope.value=all.some(c=>c.sahli_imported_at)?'imported':'all';
+     if(reset)scope.value=all.some(c=>(c.sahli_imported_at||c.receipt_history))?'imported':'all';
      body.innerHTML=report(selected,all,scope.value,filter);
      if(filter===6){
        const snapshot=reviewData(selected,all,scope.value);
@@ -200,7 +217,7 @@ async function openReport(question=''){
    if(!active()||request!==serial)return;
    status.textContent='تعذر التحديث، البيانات قديمة';
    if(!loaded)body.textContent='تعذر تحميل التقرير. تحقق من الاتصال ثم اضغط تحديث التقرير.';
-   fresh=false;share.disabled=download.disabled=print.disabled=true;
+   fresh=false;importer.disabled=true;share.disabled=download.disabled=print.disabled=true;
  }
  };
  reload.onclick=refresh;

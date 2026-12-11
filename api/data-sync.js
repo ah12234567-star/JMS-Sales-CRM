@@ -119,8 +119,21 @@ export default async function handler(req,res){
       });
       if(report){
         res.setHeader('Cache-Control','private, no-store');
+        const histories=await supabase('rpc/jms_receipt_summary',{method:'POST',body:'{}'});
+        const lookup=new Map(histories.map(h=>[JSON.stringify([h.rep,h.code]),h]));
         const fields=['rep_id','name','account_code','debt_balance','advance_balance','last_invoice_date','last_invoice_amount','last_payment_date','last_payment_amount','sahli_imported_at'];
-        return json(res,200,{ok:true,reps:reps.map(({id,name})=>({id,name})),customers:out.customers.filter(c=>!c.deleted_at&&!c.deleted&&c.status!=='deleted').map(c=>Object.fromEntries(fields.map(k=>[k,c[k]])))});
+        return json(res,200,{ok:true,reps:reps.map(({id,name})=>({id,name})),customers:out.customers.filter(c=>!c.deleted_at&&!c.deleted&&c.status!=='deleted').map(c=>{
+          const customer=Object.fromEntries(fields.map(k=>[k,c[k]]));
+          const history=lookup.get(JSON.stringify([c.rep_id,String(c.account_code)]));
+          if(history){
+            customer.receipt_history=history;
+            if(history.last && history.last.date>=(customer.last_payment_date||'')){
+              customer.last_payment_date=history.last.date;
+              customer.last_payment_amount=history.last.amount;
+            }
+          }
+          return customer;
+        })});
       }
       for(const key of ['quotes','visits','orders','collections']){
         out[key]=(rawTables[key]||[]).map(raw=>({...raw,rep_id:repFromKeys(raw,resolve)})).filter(x=>ownedBy(auth,x));
