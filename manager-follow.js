@@ -82,6 +82,7 @@ function report(rep,all,scope,filter=-1){
  grouped(list);
 }
 const css=`
+.performance td{white-space:normal;vertical-align:top}.performance td small{line-height:1.6}.performance .scroll{margin-bottom:12px}
 :host{direction:rtl;font:14px Arial,sans-serif;color:#163650}
 *{box-sizing:border-box}nav,.statsRow{display:flex;flex-wrap:wrap;gap:9px}
 nav{position:sticky;top:0;padding:12px 0;background:white;z-index:1}
@@ -118,14 +119,15 @@ async function openReport(question=''){
  const host=document.createElement('div');host.style.padding='0 16px 20px';
  dlg.append(host);document.body.append(dlg);
  const root=host.attachShadow({mode:'open'});
- root.innerHTML='<style>'+css+'</style><nav><select aria-label="المندوب"><option value="">اختر المندوب</option></select><select aria-label="نطاق التقرير"><option value="all">كل العملاء</option><option value="imported">عملاء سهلي فقط</option></select><button disabled>طباعة / حفظ PDF</button><button>إغلاق</button><button type="button" id="importStatement" disabled>استيراد كشف سهلي</button><input id="statementFile" type="file" accept=".xlsx,.xls" hidden><button id="reload">تحديث التقرير</button><button hidden id="shareDebt">مشاركة كشف الديون</button><button hidden id="xlsDebt">تنزيل Excel</button><small role="status"></small></nav><main>جارٍ تحميل التقرير…</main>';
+ root.innerHTML='<style>'+css+'</style><nav><select aria-label="المندوب"><option value="">اختر المندوب</option></select><select aria-label="نطاق التقرير"><option value="all">كل العملاء</option><option value="imported">عملاء سهلي فقط</option></select><button disabled>طباعة / حفظ PDF</button><button>إغلاق</button><button type="button" id="performance" disabled>تقرير المبيعات والتحصيل</button><button type="button" id="importStatement" disabled>استيراد كشف سهلي</button><input id="statementFile" type="file" accept=".xlsx,.xls" hidden><button id="reload">تحديث التقرير</button><button hidden id="shareDebt">مشاركة كشف الديون</button><button hidden id="xlsDebt">تنزيل Excel</button><small role="status"></small></nav><main>جارٍ تحميل التقرير…</main>';
  const [rep,scope]=root.querySelectorAll('select'),[print,close]=root.querySelectorAll('button'),body=root.querySelector('main');
  const active=()=>dlg.open&&manager()&&token()===session;
  close.onclick=()=>dlg.close();dlg.showModal();
  const timer=setInterval(()=>{if(!active())dlg.close()},500);
  const reload=root.querySelector('#reload'),status=root.querySelector('small');
  const share=root.querySelector('#shareDebt'),download=root.querySelector('#xlsDebt');
- let fresh=false, importing=false;
+ let fresh=false, importing=false, performanceRequest=0;
+ const performance=root.querySelector('#performance');
  const importer=root.querySelector('#importStatement'),file=root.querySelector('#statementFile');
  importer.onclick=()=>file.click();
  let cycle,loaded=false,tierNow=-1,serial=0;
@@ -150,14 +152,17 @@ async function openReport(question=''){
    function draw(reset,filter=-1){
      if(!active())return;
      tierNow=filter;
+     const viewRequest=++performanceRequest;
      const selected=data.reps.find(r=>String(r.id)===rep.value);
      print.disabled=!selected||!fresh;
+     performance.disabled=!selected||!fresh;
      importer.disabled=!selected||!fresh||importing;
      file.onchange=async()=>{
        if(!active()||!selected||importing||!fresh)return;
        importing=true;importer.disabled=true;rep.disabled=true;
        try{
          if(await JMSStatement.selectFile(file,selected.id,selected.name,data.customers,session)){
+           tierNow=7;
            await refresh();
            if(active())alert('تم حفظ كشف سهلي.');
          }
@@ -168,6 +173,20 @@ async function openReport(question=''){
      share.disabled=download.disabled=true;
      if(!selected){body.textContent='اختر المندوب لعرض تقرير المتابعة والتحصيل.';return}
      const all=data.customers.filter(c=>String(c.rep_id)===rep.value);
+     performance.textContent=filter===7?'العودة لتقرير المتابعة':'تقرير المبيعات والتحصيل';
+     performance.onclick=()=>draw(false,filter===7?-1:7);
+     if(filter===7){
+       print.disabled=true;print.textContent='طباعة تقرير المبيعات / PDF';
+       body.textContent='جارٍ قراءة كشف المبيعات والتحصيل…';
+       fetch('/api/sahli-statement?rep='+encodeURIComponent(selected.id),{headers:{Authorization:'Bearer '+session},cache:'no-store'})
+         .then(async response=>{if(!response.ok)throw Error();return response.json()})
+         .then(({report:statement})=>{
+           if(!active()||viewRequest!==performanceRequest)return;
+           if(!statement){body.textContent='ارفع كشف حساب تفصيلي لهذا المندوب لعرض المبيعات والتحصيل.';return}
+           body.innerHTML=JMSPerformance.render(statement,selected,all);print.disabled=!fresh;
+         }).catch(()=>{if(active()&&viewRequest===performanceRequest)body.textContent='تعذر تحميل التقرير. اضغط تحديث التقرير.'});
+       return;
+     }
      if(reset)scope.value=all.some(c=>(c.sahli_imported_at||c.receipt_history))?'imported':'all';
      body.innerHTML=report(selected,all,scope.value,filter);
      if(filter===6){
