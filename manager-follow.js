@@ -111,6 +111,29 @@ function matches(q,reps){
  const words=norm(q).split(/[^\p{L}\p{N}]+/u);
  return reps.filter(r=>(norm(r.name).split(' ')[0]!=='مندوب'&&words.includes(norm(r.name).split(' ')[0]))||(norm(r.name)&&norm(q).includes(norm(r.name))));
 }
+function reviewStatement(parent,selected,all,active,{statement,lines,count,preview}){
+ const dialog=document.createElement('dialog');
+ dialog.dir='rtl';
+ dialog.style.cssText='width:min(1050px,94vw);max-height:90dvh;border:none;border-radius:14px;padding:0';
+ const host=document.createElement('div');dialog.append(host);
+ const root=host.attachShadow({mode:'open'});
+ root.innerHTML='<style>'+css+'</style><nav><button id="save"></button><button id="back">إلغاء بدون حفظ</button></nav><main style="padding:0 18px 16px"><h3>معاينة قبل الحفظ</h3><p style="white-space:pre-line"></p><details><summary></summary><div style="white-space:pre-line"></div></details>'+JMSPerformance.render(statement,selected,all)+'</main>';
+ const save=root.querySelector('#save'),info=root.querySelector('details');
+ save.textContent=lines.length?'حفظ المطابق فقط ('+count+') وعرض التقرير':'حفظ وعرض التقرير';
+ root.querySelector('p').textContent=preview;
+ info.hidden=!lines.length;info.open=!!lines.length;
+ info.querySelector('summary').textContent='الحسابات المستبعدة من الأرقام أدناه ('+lines.length+')';
+ info.querySelector('div').textContent=lines.join('\n');
+ if(!active())return false;
+ parent.append(dialog);
+ return new Promise(resolve=>{
+   const cancel=()=>dialog.close();
+   parent.addEventListener('close',cancel);
+   dialog.onclose=()=>{parent.removeEventListener('close',cancel);dialog.remove();resolve(dialog.returnValue==='save'&&active())};
+   save.onclick=()=>dialog.close('save');root.querySelector('#back').onclick=cancel;
+   dialog.showModal();
+ });
+}
 async function openReport(question=''){
  if(!manager()||!token())return;
  const session=token();
@@ -130,7 +153,7 @@ async function openReport(question=''){
  const performance=root.querySelector('#performance');
  const importer=root.querySelector('#importStatement'),file=root.querySelector('#statementFile');
  importer.onclick=()=>file.click();
- let cycle,loaded=false,tierNow=-1,serial=0;
+ let cycle,loaded=false,tierNow=/مبيعات|تحصيل|سنوي|sales|collections/i.test(question)?7:-1,serial=0;
  const refresh=async()=>{
  if(!active())return;
  const request=++serial;
@@ -161,9 +184,9 @@ async function openReport(question=''){
        if(!active()||!selected||importing||!fresh)return;
        importing=true;importer.disabled=true;rep.disabled=true;
        try{
-         const result=await JMSStatement.selectFile(file,selected.id,selected.name,data.customers,session);
+         const result=await JMSStatement.selectFile(file,selected.id,selected.name,data.customers,session,details=>reviewStatement(dlg,selected,all,active,details));
          if(result){
-           tierNow=7;
+           dlg.scrollTop=0;tierNow=7;
            await refresh();
            if(active())alert(result.excluded?'حُفظ تقرير جزئي لعدد '+result.saved+' حساب. الأرقام المستبعدة '+result.excluded.join('، '):'تم حفظ كشف سهلي.');
          }
@@ -177,13 +200,17 @@ async function openReport(question=''){
      performance.textContent=filter===7?'العودة لتقرير المتابعة':'تقرير المبيعات والتحصيل';
      performance.onclick=()=>draw(false,filter===7?-1:7);
      if(filter===7){
+       dlg.scrollTop=0;
        print.disabled=true;print.textContent='طباعة تقرير المبيعات / PDF';
        body.textContent='جارٍ قراءة كشف المبيعات والتحصيل…';
        fetch('/api/sahli-statement?rep='+encodeURIComponent(selected.id),{headers:{Authorization:'Bearer '+session},cache:'no-store'})
          .then(async response=>{if(!response.ok)throw Error();return response.json()})
          .then(({report:statement})=>{
            if(!active()||viewRequest!==performanceRequest)return;
-           if(!statement){body.textContent='ارفع كشف حساب تفصيلي لهذا المندوب لعرض المبيعات والتحصيل.';return}
+           if(!statement){
+             body.innerHTML='<h3>لا يوجد كشف مبيعات وتحصيل محفوظ باسم '+esc(selected.name)+'</h3><p>اختر ملف كشف الحساب التفصيلي من سهلي، ثم راجع الأرقام واضغط حفظ وعرض التقرير.</p><button type="button" id="chooseStatement">استيراد كشف سهلي</button>';
+             body.querySelector('#chooseStatement').onclick=()=>importer.click();return;
+           }
            body.innerHTML=JMSPerformance.render(statement,selected,all);print.disabled=!fresh;
          }).catch(()=>{if(active()&&viewRequest===performanceRequest)body.textContent='تعذر تحميل التقرير. اضغط تحديث التقرير.'});
        return;
@@ -248,7 +275,7 @@ async function openReport(question=''){
  await refresh();
 }
 window.JMSManagerReport={open:openReport,request(q){
- if(!manager()||!token()||!/(تقرير|report)/i.test(q)||/زيارات|حضور|دوام|عروض|انتاج|إنتاج|أمس|اليوم|شهر|أسبوع|اسبوع|سنوي|مبيعات|مقارن|تصدير الطلبات/.test(q))return false;
+ if(!manager()||!token()||!/(تقرير|report)/i.test(q)||/زيارات|حضور|دوام|عروض|انتاج|إنتاج|أمس|اليوم|شهر|أسبوع|اسبوع|مقارن|تصدير الطلبات/.test(q))return false;
  if(!/مندوب|مناديب|\brep\b/i.test(q)&&!matches(q,typeof db!=='undefined'?db.reps||[]:[]).length)return false;
  openReport(q);return true;
 }};

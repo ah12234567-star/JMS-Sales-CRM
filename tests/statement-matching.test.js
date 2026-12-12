@@ -15,6 +15,13 @@ test('statement preview excludes only with consent and recalculates totals',asyn
  const customers=['11','44','44'].map(account_code=>({rep_id:'y',account_code})).concat({rep_id:'o',account_code:'33'});
  const run=(cs=customers)=>ctx.window.JMSStatement.selectFile(input,'y','ياسر',cs,'test');
  await assert.rejects(run([]),/لم يُحفظ/);
+ let preview;
+ assert.equal(await ctx.window.JMSStatement.selectFile(input,'y','ياسر',customers,'test',data=>{preview=data;return false}),false);
+ assert.equal(preview.lines.length,3);
+ assert.equal(preview.statement.daily.length,1);
+ assert.equal(preview.statement.daily[0].gross,500);
+ assert.equal(preview.statement.daily[0].paid,100);
+ assert.equal(posts.length,0);
  answers.push(false);assert.equal(await run(),false);
  answers.push(true,false);assert.equal(await run(),false);assert.equal(posts.length,0);
  answers.push(true,true);const result=await run();

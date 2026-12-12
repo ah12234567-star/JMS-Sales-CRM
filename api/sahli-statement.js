@@ -17,6 +17,10 @@ export default async function handler(req,res){
     const hasSales=accounts.some(a=>a.sales!==undefined);
     if(hasSales&&!accounts.every(a=>Array.isArray(a.sales)&&a.sales.every(x=>x&&['sale','return'].includes(x.kind)&&validDate(x.date)&&x.date>=from&&x.date<=to&&Number.isFinite(x.amount)&&x.amount>=0)))return json(res,400,{error:'راجع حركات فواتير المبيعات والمرتجعات'});
     await supabase(hasSales?'rpc/jms_import_performance_statement':'rpc/jms_import_receipt_statement',{method:'POST',body:JSON.stringify({p_rep:rep,p_from:from,p_to:to,p_accounts:accounts})});
+    if(hasSales){
+      const saved=await supabase('jms_rep_statement_reports?select=period_start,period_end,imported_at&rep=eq.'+encodeURIComponent(rep)+'&order=imported_at.desc&limit=1');
+      if(saved[0]?.period_start!==from||saved[0]?.period_end!==to)return json(res,409,{error:'تعذر التحقق من ظهور الكشف للفترة المحددة. حدّث التقرير قبل إعادة الاستيراد.'});
+    }
     return json(res,200,{ok:true});
   }catch(e){
     const code=String(e.message).match(/unmatched_account: (\d+)/)?.[1];

@@ -56,7 +56,7 @@
     if(!accounts.size)throw Error('لم يتم العثور على حركات حسابات. اختر كشف حساب تفصيلي من سهلي.');
     return {from,to,accounts:[...accounts.values()],count,total:cents/100};
   }
-  async function selectFile(input,repId,repName,customers,session){
+  async function selectFile(input,repId,repName,customers,session,review){
     const file=input.files[0];input.value='';if(!file)return false;
     const report=parse(XLSX.read(await file.arrayBuffer(),{type:'array'}));
     const known=new Map();
@@ -77,7 +77,7 @@
       return a.code+' — '+(a.name||'بدون اسم')+' · '+reason+hint+'\n'+totals([a]);
     });
     if(!accepted.length)throw Error('لا يوجد حساب مطابق لدى '+repName+'، لم يُحفظ شيء.\n'+lines.join('\n'));
-    if(missing.length){
+    if(missing.length&&!review){
       const warning=['مراجعة الحسابات قبل الحفظ · '+repName,'لن تدخل هذه الحسابات في التقرير',...lines,
         'إجمالي المستبعد من الكشف',totals(missing),'لإدراجها، ألغِ العملية وطابق أرقامها في العملاء ثم أعد الاستيراد.',
         'هل تريد متابعة معاينة الحسابات المطابقة فقط؟'].join('\n');
@@ -87,7 +87,21 @@
     const preview=[repName,file.name,report.from+' — '+report.to,totals(accepted),
       missing.length?'تقرير جزئي · استبعاد '+missing.length+' حساب. سيحل هذا التقرير محل أي تقرير لنفس الفترة.':'',
       'حفظ الكشف وتحديث التقرير؟'].filter(Boolean).join('\n');
-    if(!confirm(preview))return false;
+    if(review){
+      const daily=[];
+      for(const a of accepted){
+        const dates=new Map();
+        for(const x of [...a.sales,...a.receipts]){
+          if(!dates.has(x.date))dates.set(x.date,{day:x.date,code:a.code,gross:0,returns:0,paid:0,invoices:0,receipts:0,return_count:0});
+          const row=dates.get(x.date);
+          if(x.kind==='sale'){row.gross+=x.amount;row.invoices++}
+          else if(x.kind==='return'){row.returns+=x.amount;row.return_count++}
+          else {row.paid+=x.amount;row.receipts++}
+        }
+        daily.push(...dates.values());
+      }
+      if(!await review({statement:{period_start:report.from,period_end:report.to,daily},lines,count:accepted.length,preview}))return false;
+    }else if(!confirm(preview))return false;
     const response=await fetch('/api/sahli-statement',{method:'POST',headers:{Authorization:'Bearer '+session,'Content-Type':'application/json'},body:JSON.stringify({rep:repId,from:report.from,to:report.to,accounts:report.accounts})});
     if(!response.ok)throw Error((await response.json().catch(()=>({}))).error||'تعذر الحفظ. أعد المحاولة.');
     return missing.length?{saved:accepted.length,excluded:missing.map(a=>a.code)}:true;
