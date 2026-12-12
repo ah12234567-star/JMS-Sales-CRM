@@ -37,7 +37,8 @@
         if(!day||day<from||day>to){if(receipt||sale)fail('تاريخ حركة غير صالح');continue}
         const code=clean(row[account]).match(/^(\d+)\s*[-–—]/)?.[1];
         if(!code)fail('رمز الحساب مفقود. فعّل عمود اسم و رمز الحساب.');
-        if(!accounts.has(code))accounts.set(code,{code,receipts:[],sales:[]});
+        const name=clean(row[account]).replace(/^\d+\s*[-–—]\s*/,'').trim();
+        if(!accounts.has(code))accounts.set(code,{code,name,receipts:[],sales:[]});
         if(sale){
           const readAmount=cell=>Number(clean(cell).replace(/[,٬]/g,'').replace('٫','.'));
           const net=readAmount(row[debit])-readAmount(row[credit]);
@@ -61,14 +62,35 @@
     const known=new Map();
     customers.filter(c=>c.rep_id===repId).forEach(c=>known.set(String(c.account_code),(known.get(String(c.account_code))||0)+1));
     const missing=report.accounts.filter(a=>known.get(a.code)!==1);
-    if(missing.length)throw Error('اختر المندوب الصحيح أو طابق هذه الحسابات في JMS ثم أعد الاستيراد: '+missing.map(a=>a.code).join('، '));
-    const sales=report.accounts.flatMap(a=>a.sales);
-    const net=sales.reduce((s,x)=>s+(x.kind==='sale'?x.amount:-x.amount),0);
-    const preview=[repName,file.name,report.from+' — '+report.to,report.accounts.length+' حساب · '+report.count+' سند قبض','صافي المبيعات '+net.toLocaleString('en-US',{minimumFractionDigits:2})+' ريال','التحصيل '+report.total.toLocaleString('en-US',{minimumFractionDigits:2})+' ريال','حفظ الكشف وتحديث التقرير؟'].join('\n');
+    const accepted=report.accounts.filter(a=>known.get(a.code)===1);
+    const money=n=>n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:4});
+    const totals=rows=>{
+      const receipts=rows.flatMap(a=>a.receipts);
+      const net=rows.flatMap(a=>a.sales).reduce((s,x)=>s+(x.kind==='sale'?x.amount:-x.amount),0);
+      const paid=receipts.reduce((s,x)=>s+x.amount,0);
+      return rows.length+' حساب · '+receipts.length+' سند قبض · صافي المبيعات '+money(net)+' ريال · التحصيل '+money(paid)+' ريال';
+    };
+    const lines=missing.map(a=>{
+      const reason=known.has(a.code)?'رقم مكرر لدى المندوب':customers.some(c=>String(c.account_code)===a.code)?'لدى مندوب آخر':'رقم غير مسجل';
+      const sameName=a.name&&customers.filter(c=>c.rep_id===repId&&clean(c.name)===a.name);
+      const hint=sameName?.length===1?' · يوجد اسم مطابق برقم '+(sameName[0].account_code||'غير مسجل'):'';
+      return a.code+' — '+(a.name||'بدون اسم')+' · '+reason+hint+'\n'+totals([a]);
+    });
+    if(!accepted.length)throw Error('لا يوجد حساب مطابق لدى '+repName+'، لم يُحفظ شيء.\n'+lines.join('\n'));
+    if(missing.length){
+      const warning=['مراجعة الحسابات قبل الحفظ · '+repName,'لن تدخل هذه الحسابات في التقرير',...lines,
+        'إجمالي المستبعد من الكشف',totals(missing),'لإدراجها، ألغِ العملية وطابق أرقامها في العملاء ثم أعد الاستيراد.',
+        'هل تريد متابعة معاينة الحسابات المطابقة فقط؟'].join('\n');
+      if(!confirm(warning))return false;
+    }
+    report.accounts=accepted.map(({code,receipts,sales})=>({code,receipts,sales}));
+    const preview=[repName,file.name,report.from+' — '+report.to,totals(accepted),
+      missing.length?'تقرير جزئي · استبعاد '+missing.length+' حساب. سيحل هذا التقرير محل أي تقرير لنفس الفترة.':'',
+      'حفظ الكشف وتحديث التقرير؟'].filter(Boolean).join('\n');
     if(!confirm(preview))return false;
     const response=await fetch('/api/sahli-statement',{method:'POST',headers:{Authorization:'Bearer '+session,'Content-Type':'application/json'},body:JSON.stringify({rep:repId,from:report.from,to:report.to,accounts:report.accounts})});
     if(!response.ok)throw Error((await response.json().catch(()=>({}))).error||'تعذر الحفظ. أعد المحاولة.');
-    return true;
+    return missing.length?{saved:accepted.length,excluded:missing.map(a=>a.code)}:true;
   }
   window.JMSStatement={parse,selectFile};
 })();

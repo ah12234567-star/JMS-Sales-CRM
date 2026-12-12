@@ -161,10 +161,11 @@ async function openReport(question=''){
        if(!active()||!selected||importing||!fresh)return;
        importing=true;importer.disabled=true;rep.disabled=true;
        try{
-         if(await JMSStatement.selectFile(file,selected.id,selected.name,data.customers,session)){
+         const result=await JMSStatement.selectFile(file,selected.id,selected.name,data.customers,session);
+         if(result){
            tierNow=7;
            await refresh();
-           if(active())alert('تم حفظ كشف سهلي.');
+           if(active())alert(result.excluded?'حُفظ تقرير جزئي لعدد '+result.saved+' حساب. الأرقام المستبعدة '+result.excluded.join('، '):'تم حفظ كشف سهلي.');
          }
        }catch(error){if(active())alert(error.message)}
        finally{importing=false;rep.disabled=false;importer.disabled=!fresh||!rep.value}
