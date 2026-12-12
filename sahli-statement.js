@@ -59,10 +59,18 @@
   async function selectFile(input,repId,repName,customers,session,review){
     const file=input.files[0];input.value='';if(!file)return false;
     const report=parse(XLSX.read(await file.arrayBuffer(),{type:'array'}));
+    const today=new Date(Date.now()+10800000).toISOString().slice(0,10);
+    const originalEnd=report.to;
+    if(report.from>today)throw Error('تاريخ بداية الكشف '+report.from+' بعد اليوم '+today);
+    if(originalEnd>today)report.to=today;
     const known=new Map();
     customers.filter(c=>c.rep_id===repId).forEach(c=>known.set(String(c.account_code),(known.get(String(c.account_code))||0)+1));
     const missing=report.accounts.filter(a=>known.get(a.code)!==1);
     const accepted=report.accounts.filter(a=>known.get(a.code)===1);
+    for(const a of accepted){
+      const future=[...a.sales,...a.receipts].find(x=>x.date>today);
+      if(future)throw Error('الحساب '+a.code+' · توجد حركة بتاريخ '+future.date+' بعد اليوم. صدّر كشف سهلي حتى '+today+' وأعد الاستيراد.');
+    }
     const money=n=>n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:4});
     const totals=rows=>{
       const receipts=rows.flatMap(a=>a.receipts);
@@ -84,7 +92,7 @@
       if(!confirm(warning))return false;
     }
     report.accounts=accepted.map(({code,receipts,sales})=>({code,receipts,sales}));
-    const preview=[repName,file.name,report.from+' — '+report.to,totals(accepted),
+    const preview=[repName,file.name,originalEnd>today?`نهاية الكشف ${originalEnd} بعد اليوم. سيُحفظ حتى ${today} بتوقيت السعودية فقط.`:`` ,report.from+' — '+report.to,totals(accepted),
       missing.length?'تقرير جزئي · استبعاد '+missing.length+' حساب. سيحل هذا التقرير محل أي تقرير لنفس الفترة.':'',
       'حفظ الكشف وتحديث التقرير؟'].filter(Boolean).join('\n');
     if(review){
