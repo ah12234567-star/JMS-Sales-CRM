@@ -1,3 +1,4 @@
+import '../activity-policy.js';
 import {salesView,withPieceEstimates,mergeSalesEdit} from '../lib/quote-privacy.js';
 import { json, readBody, authFromRequest, supabase } from './auth-utils.js';
 
@@ -67,6 +68,17 @@ function activityRepByCustomer(rawTables,resolve){
   return out;
 }
 
+// Visit history now includes every activity kind. Do not truncate summaries at the REST row limit.
+async function activityHistory(){
+  const all=[];
+  for(let offset=0;;offset+=1000){
+    const page=await supabase('jms_visits?select=id,data,updated_at&order=updated_at.desc,id.asc&limit=1000&offset='+offset);
+    all.push(...page);
+    if(page.length<1000)return all;
+    if(offset&&page[0].id===all[0].id)throw new Error('activity_pagination_failed');
+  }
+}
+
 export default async function handler(req,res){
   const auth=authFromRequest(req);if(!auth)return json(res,401,{ok:false,error:'unauthorized'});
   try{
@@ -86,7 +98,7 @@ export default async function handler(req,res){
     if(req.method==='GET'){
       const rawTables={};
       for(const [key,table] of Object.entries(TABLES)){
-        const rows=await supabase(table+'?select=id,data,updated_at&order=updated_at.desc');
+        const rows=key==='visits'?await activityHistory():await supabase(table+'?select=id,data,updated_at&order=updated_at.desc');
         rawTables[key]=(rows||[]).map(r=>({...r.data,id:r.data?.id||r.id,_cloud_updated_at:r.updated_at}));
       }
       const activityMap=activityRepByCustomer(rawTables,resolve);
@@ -152,15 +164,19 @@ export default async function handler(req,res){
     }
     if(req.method==='POST'){
       const body=await readBody(req),data=body?.data||{},result={};
+      const sites=new Map();
       for(const [key,table] of Object.entries(TABLES)){
         const source=Array.isArray(data[key])?data[key]:[];
         if(!source.length){result[key]=0;continue;}
         // Older sessions send whole customer lists. Preserve the last reviewed
         // Sahli snapshot when saving unrelated changes from those sessions.
         const existingCustomers=new Map();
-        if(key==='customers'){
+        if(key==='customers'||(key==='visits'&&!sites.size)){
           const existing=await supabase('jms_customers?select=id,data');
-          for(const row of existing)existingCustomers.set(String(row.id),row.data);
+          for(const row of existing){
+            sites.set(String(row.id),JMSActivity.site(row.data));
+            if(key==='customers')existingCustomers.set(String(row.id),row.data);
+          }
         }
         const normalized=source.filter(x=>{
           const old=existingCustomers.get(String(x?.id));
@@ -195,7 +211,7 @@ export default async function handler(req,res){
           }
           return key==='customers'?zeroSmallCustomerDebt(mapped):mapped;
         });
-        const allowed=normalized.filter(x=>x&&x.id&&ownedBy(auth,x)).slice(0,1000);
+        const allowed=normalized.filter(x=>x&&x.id&&ownedBy(auth,x)).slice(0,key==='visits'?normalized.length:1000);
         if(!allowed.length){result[key]=0;continue;}
         if(auth.role!=='admin' && (key==='quotes'||key==='orders')){
           for(let start=0;start<allowed.length;start+=50){
@@ -209,6 +225,29 @@ export default async function handler(req,res){
               allowed[start+i]=mergeSalesEdit(batch[i],prior);
             }
           }
+        }
+        if(key==='visits'){
+          // Whole-list sync may replay old devices. Keep the original classification and arrival evidence.
+          const stored=await activityHistory();
+          const prior=new Map(stored.map(row=>[String(row.id),row.data]));
+          for(let i=allowed.length-1;i>=0;i--){
+            const row=allowed[i];
+            const previous=prior.get(String(row.id));
+            if(previous&&!ownedBy(auth,previous))return json(res,403,{error:'forbidden'});
+            if(previous){
+              for(const k of ['activity_type','customer_id','rep_id','checkin_at','checkin_lat','checkin_lng','checkin_accuracy','arrival_gps','source','smart','date']){
+                row[k]=previous[k];
+              }
+              if(!JMSActivity.open(previous)||(!row.checkout_at&&!row.cancelled_at)){
+                // Completed and historical entries are not editable through an unrelated sync.
+                allowed.splice(i,1);
+                continue;
+              }
+            }
+            row.customer_site=previous&&Object.hasOwn(previous,'customer_site')?previous.customer_site:sites.get(String(row.customer_id))||null;
+            row.activity_class=JMSActivity.classify(row);
+          }
+          if(!allowed.length){result[key]=0;continue;}
         }
         const now=new Date().toISOString();
         const rows=allowed.map(x=>({id:String(x.id),data:{...x,updated_at:x.updated_at||now},updated_at:x.updated_at||now}));

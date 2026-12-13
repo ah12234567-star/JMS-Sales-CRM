@@ -98,7 +98,7 @@
         if(event.querySelector('.jms-report-purpose'))return;
         const h=event.querySelector('h4');if(!h||h.textContent.includes(window.JMSI18n?.label('لم تبدأ بعد') || 'لم تبدأ بعد'))return;
         const customerName=h.childNodes[0]?.textContent?.trim()||h.textContent.trim();const c=(dbRef().customers||[]).find(x=>x.name===customerName);if(!c)return;
-        const visit=(dbRef().visits||[]).filter(v=>v.rep_id===rep.id&&v.customer_id===c.id&&String(v.date||v.checkin_at||'').slice(0,10)===localDate()).sort((a,b)=>String(b.checkin_at||'').localeCompare(String(a.checkin_at||'')))[0];
+        const visit=(dbRef().visits||[]).filter(JMSActivity.completed).filter(v=>v.rep_id===rep.id&&v.customer_id===c.id&&String(v.date||v.checkin_at||'').slice(0,10)===localDate()).sort((a,b)=>String(b.checkin_at||'').localeCompare(String(a.checkin_at||'')))[0];
         const planned=purposeFor(rep.id,c.id);const reason=visit?.type||planned?.reason;const note=planned?.note||'';if(!reason)return;
         const badge=document.createElement('span');badge.className='jms-report-purpose';badge.textContent=`سبب الزيارة: ${reasonLabel(reason)}${note?` — ${note}`:''}`;event.appendChild(badge);
       });

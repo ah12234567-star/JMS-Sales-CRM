@@ -1,3 +1,4 @@
+import '../activity-policy.js';
 import crypto from 'node:crypto';
 import { json, readBody, supabase, upsertUser } from './auth-utils.js';
 
@@ -45,7 +46,9 @@ async function persistCompletedVisit({repId,repName,previous,endedAt,lastLocatio
     customer_name:customerName,
     rep_id:repId,
     rep_name:repName||'',
-    date:isoDate(endedAt),
+    date:new Date(endMs+10800000).toISOString().slice(0,10),
+    activity_type:'field_visit',customer_site:previous.customer_site||null,
+    checkin_at:startedAt,checkout_at:endedAt,arrival_gps:previous.arrival_gps,checkout_gps:lastLocation,
     notes:'زيارة ميدانية مكتملة',
     source:'field_workflow',
     started_at:startedAt,
@@ -55,6 +58,7 @@ async function persistCompletedVisit({repId,repName,previous,endedAt,lastLocatio
     status:'completed'
   };
 
+  if(!JMSActivity.completed(visit))return null;
   await supabase('jms_visits?on_conflict=id',{
     method:'POST',
     headers:{Prefer:'resolution=merge-duplicates,return=representation'},
@@ -89,8 +93,9 @@ export default async function handler(req,res){
               repName:data.name||row.email||row.id,
               previous,
               endedAt:now,
-              lastLocation:data.last_location||null
+              lastLocation:body.gps
             });
+            if(!completedVisit)return json(res,400,{error:'location_required'});
           }
           data.last_completed_visit=completedVisit||data.last_completed_visit||null;
           data.work_state={
@@ -106,10 +111,18 @@ export default async function handler(req,res){
           const customer_name=cleanText(body.customer_name,180);
           if(!customer_id||!customer_name)return json(res,400,{ok:false,error:'customer_required'});
           const sameCustomer=previous.customer_id===customer_id;
+          let customer_site=null;
+          if(status==='in_visit'){
+            const [customer]=await supabase('jms_customers?select=data&id=eq.'+encodeURIComponent(customer_id)+'&limit=1');
+            if(!customer||customer.data.rep_id!==row.id)return json(res,403,{error:'forbidden'});
+            customer_site=JMSActivity.site(customer.data);
+            if(!JMSActivity.acceptable(body.gps,customer_site))return json(res,400,{error:'location_required'});
+          }
           data.work_state={
             status,
             customer_id,
             customer_name,
+            customer_site,arrival_gps:status==='in_visit'?body.gps:null,
             started_at:sameCustomer&&previous.started_at?previous.started_at:now,
             visit_started_at:status==='in_visit'
               ? (sameCustomer&&previous.visit_started_at?previous.visit_started_at:now)

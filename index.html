@@ -161,11 +161,12 @@
             <p><span data-i18n=ui_e22036a6d40d>تسجيل الوصول والمغادرة، نتيجة الزيارة، GPS، وزيارات اليوم</span></p>
           </div>
           <div class="head-actions">
-            <button class="primary" onclick="openSmartVisitForm()"><span data-i18n=ui_8d55d586a899>بدء زيارة</span></button>
+            <button class="primary" onclick="openSmartVisitForm()"><span data-i18n=ui_8d55d586a899>تسجيل نشاط</span></button>
             <button class="primary secondary" onclick="renderSmartVisits()"><span data-i18n=ui_00eab31f95b7>تحديث</span></button>
           </div>
         </div>
 
+        <div id="smartActivityReport"></div>
         <div class="stats visits-stats">
           <div class="stat"><span><span data-i18n=ui_17a927751b7b>زيارات اليوم</span></span><b id="smartVisitsToday">0</b><small><span data-i18n=ui_f663e3f14b8f>زيارة</span></small></div>
           <div class="stat"><span><span data-i18n=ui_cd15f909638f>زيارات مفتوحة</span></span><b id="smartVisitsOpen">0</b><small><span data-i18n=ui_f663e3f14b8f>زيارة</span></small></div>
@@ -267,7 +268,7 @@
           <h2><span data-i18n=ui_8ba074bf9452>الزيارات</span></h2>
           <p><span data-i18n=ui_daced1c14d8f>اعرف من زار، ومين ما زار، وتقرير كل مندوب حسب الفترة</span></p>
         </div>
-        <button class="primary small" onclick="openVisitForm()"><span data-i18n=ui_4dd2512e8115>تسجيل زيارة يدوي</span></button>
+        <button class="primary small" onclick="openSmartVisitForm()"><span data-i18n=ui_4dd2512e8115>تسجيل نشاط</span></button>
       </div>
 
       <div class="panel">
@@ -302,6 +303,7 @@
         </div>
       </div>
 
+      <div id="activityReport"></div>
       <div class="stats visit-stats">
         <div class="stat visit-stat-card" role="button" tabindex="0" onclick="showVisitCustomerReport('visits')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();showVisitCustomerReport('visits')}" title="عرض سجل زيارات الفترة" data-i18n-title=ui_8001b731312b><span><span data-i18n=ui_0963e985425f>زيارات الفترة</span></span><b id="visitsPeriodCount">0</b><small><span data-i18n=ui_f663e3f14b8f>زيارة</span></small></div>
         <div class="stat visit-stat-card" role="button" tabindex="0" onclick="showVisitCustomerReport('visited')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();showVisitCustomerReport('visited')}" title="عرض أسماء العملاء الذين تمت زيارتهم" data-i18n-title=ui_a0271b1bc2fb><span><span data-i18n=ui_966508df7ddd>عملاء تمت زيارتهم</span></span><b id="visitedCustomersCount">0</b><small><span data-i18n=ui_7f36bcf24fa0>عميل</span></small></div>
@@ -553,7 +555,9 @@
 <script src="sahli-follow.js?v=20261210-invoice-visit"></script>
 <script src="config.js?v=20261210-refresh2"></script>
 <script src="emergency-login.js?v=20261125-ink-count"></script>
-  <script src="app.js?v=20261210-invoice-visit"></script>
+  <script src="activity-policy.js"></script>
+  <script src="activity-ui.js"></script>
+  <script src="app.js?activity1-v=20261210-invoice-visit"></script>
   <script src="ink-permissions.js?v=20260814-performance-1"></script>
   <script src="stability-fixes.js?v=20260814-performance-1"></script>
   <script src="campaign-ui-upgrade.js?v=20260814-performance-1"></script>
