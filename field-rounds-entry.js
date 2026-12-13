@@ -16,3 +16,26 @@
  let timer;const observer=new MutationObserver(()=>{clearTimeout(timer);timer=setTimeout(install,150);});
  observer.observe(document.body,{childList:true,subtree:true});install();
 })();
+
+// Keep the existing navigation permission checks and use the command center as the manager entry point.
+document.addEventListener('click',event=>{
+  const button=event.target.closest('#fieldCommandEntry');
+  if(!button||!['admin','sales'].includes(window.currentUser?.role))return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  location.assign('/field-command.html');
+},true);
+
+function openRepAdministration(){
+  const url=new URL(location.href);
+  if(url.searchParams.get('panel')!=='rep-admin'||!['admin','sales'].includes(window.currentUser?.role))return;
+  const panel=document.getElementById('repsControl');
+  if(!panel||document.getElementById('appView')?.classList.contains('hidden'))return;
+  document.querySelectorAll('.nav.active,.page.active').forEach(el=>el.classList.remove('active'));
+  panel.classList.add('active');
+  document.getElementById('fieldCommandEntry')?.classList.add('active');
+  window.renderRepsControl?.();
+  url.searchParams.delete('panel');
+  history.replaceState(null,'',url);
+}
+window.addEventListener('load',openRepAdministration);

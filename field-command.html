@@ -1,0 +1,12 @@
+<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0c1726"><title>مركز القيادة الميدانية | JMS</title>
+<link rel="stylesheet" href="/vendor/noto-sans-arabic.css"><link rel="stylesheet" href="/vendor/leaflet/leaflet.css"><link rel="stylesheet" href="/field-command.css"></head>
+<body><main><header><div><strong class="brand" dir="ltr">JMS <span>Factory CRM</span></strong><h1>مركز القيادة الميدانية</h1><p id="stamp" aria-live="polite">جارٍ تحميل بيانات اليوم…</p></div>
+<nav><a href="/?panel=rep-admin">أدوات إدارة المناديب</a><a href="/">العودة للرئيسية</a><button id="refresh">تحديث</button></nav></header>
+<p id="error" role="alert" hidden></p>
+<section class="top"><div id="totals"></div><button class="accent" id="newTask" disabled>＋ تكليف جديد</button></section>
+<div class="layout"><section><h2>المناديب</h2><div id="reps"></div></section>
+<aside><section class="panel"><h2>سير الأحداث</h2><ol id="events"></ol></section>
+<section class="panel"><h2>آخر مواقع اليوم <small>جدة</small></h2><div id="map"></div><p id="mapInfo"></p></section></aside></div></main>
+<dialog><form id="task"><h2>تكليف ميداني جديد</h2><label>المندوب<select name="rep_id" required></select></label><label>الحي ومسار اليوم<input name="area" required maxlength="120"></label><label>نص الإشعار للمندوب<textarea name="message" rows="4" required maxlength="2000"></textarea></label><p id="hint"></p><div class="actions"><button type="submit" class="accent">إرسال التكليف</button><button type="button" id="cancel">إلغاء</button></div></form></dialog>
+<script src="/vendor/leaflet/leaflet.js"></script><script src="/field-command.js" type="module"></script></body></html>
