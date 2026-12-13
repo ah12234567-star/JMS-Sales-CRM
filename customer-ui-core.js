@@ -57,7 +57,7 @@
     const safe=esc(id),actions=document.createElement('div');
     actions.className='jms-customer-actions-v3';
     actions.innerHTML=
-      '<button type="button" class="jms-action-visit" onclick="event.stopPropagation();visit(\''+safe+'\')">زيارة جديدة</button>'+
+      '<button type="button" class="jms-action-visit" onclick="event.stopPropagation();visit(\''+safe+'\')"><span data-i18n=ui_8d55d586a899>تسجيل نشاط</span></button>'+
       '<button type="button" class="jms-action-quote" onclick="event.stopPropagation();jmsStartQuoteForCustomer(\''+safe+'\')"><span data-i18n=ui_679403c38f0b>عرض سعر</span></button>'+
       '<button type="button" class="jms-action-collect" onclick="event.stopPropagation();collect(\''+safe+'\')">التحصيل</button>'+
       '<button type="button" class="jms-action-more-button" data-customer-id="'+safe+'" aria-label="المزيد من خيارات العميل" onclick="jmsOpenCustomerBottomSheet(this.dataset.customerId,event);return false"><b>•••</b><small><span data-i18n=ui_478c486f3efe>المزيد</span></small></button>';

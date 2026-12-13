@@ -10,16 +10,7 @@ function esc(v){return String(v??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&l
 function age(iso){if(!iso)return'';const ms=Date.now()-new Date(iso).getTime();const min=Math.max(0,Math.round(ms/60000));if(min<1)return'الآن';if(min<60)return`قبل ${min} دقيقة`;const h=Math.round(min/60);if(h<24)return`قبل ${h} ساعة`;return new Date(iso).toLocaleDateString('ar-SA')}
 async function fetchReps(){const res=await fetch('/api/rep-location',{headers:{Authorization:'Bearer '+token()}});const data=await res.json().catch(()=>({ok:false}));if(!res.ok||data.ok===false)throw new Error(data.error||'request_failed');return data.reps||[]}
 function lastVisit(rep){
-  if(rep.last_completed_visit)return rep.last_completed_visit;
-  const s=rep.work_state||{};
-  if(s.last_completed_at&&s.last_customer_name)return {
-    customer_name:s.last_customer_name,
-    customer_id:s.last_customer_id||'',
-    ended_at:s.last_completed_at,
-    duration_min:s.last_duration_min??null,
-    legacy:true
-  };
-  return null;
+  return JMSActivity.completed(rep.last_completed_visit)?rep.last_completed_visit:null;
 }
 function ensurePanel(){
   const page=document.getElementById('repsControl');if(!page)return null;

@@ -1,3 +1,4 @@
+import {proof} from './field-proof.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {executePlan,fallbackPlan} from '../lib/ai-engine.js';
@@ -6,7 +7,7 @@ const now=new Date('2026-09-23T08:00:00Z');
 const admin={id:'manager',role:'admin'};
 const rows={
  reps:[{id:'r1',name:'عثمان أحمد'},{id:'r2',name:'وسام علي'}],customers:[],orders:[],
- visits:[{id:'v1',rep_id:'r1',customer_id:'c1',date:'2026-09-23'}],
+ visits:[{...proof,id:'v1',rep_id:'r1',customer_id:'c1',date:'2026-09-23'}],
  quotes:[{id:'q1',rep_id:'r1',customer_id:'c1',date:'2026-09-23'}],
  collections:[{id:'p1',rep_id:'r1',customer_id:'c1',date:'2026-09-23',amount:'1,250.50'}],
  fieldRounds:[

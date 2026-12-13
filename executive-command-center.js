@@ -18,7 +18,7 @@
 
   function lastVisit(customerId) {
     return (db.visits || [])
-      .filter(visit => visit.customer_id === customerId)
+      .filter(JMSActivity.completed).filter(visit => visit.customer_id === customerId)
       .sort((a, b) => String(b.checkin_at || b.date || '').localeCompare(String(a.checkin_at || a.date || '')))[0];
   }
 

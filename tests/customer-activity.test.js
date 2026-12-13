@@ -1,3 +1,4 @@
+import {proof} from './field-proof.js';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -21,6 +22,7 @@ test('customer badges use invoice history even without field visits',()=>{
 test('invoice date informs alerts and date ranges without creating field visits',()=>{
  const db={customers:[{id:'a',last_invoice_date:'2026-01-20',last_payment_date:'2026-02-15'},{id:'b',last_payment_date:'2026-02-15'},{id:'c',last_invoice_date:'2026-02-30'}],visits:[{customer_id:'a',date:'2026-01-01'}]};
  const ctx={db,window:{}};
+ vm.runInNewContext(readFileSync('activity-policy.js','utf8'),ctx);
  vm.runInNewContext(readFileSync('sahli-follow.js','utf8'),ctx);
  ctx.JMSFollow=ctx.window.JMSFollow;
  const app=readFileSync('app.js','utf8');
@@ -35,5 +37,7 @@ test('invoice date informs alerts and date ranges without creating field visits'
  assert.deepEqual([...ids],['a']);
  assert.equal(db.visits.length,1);
  db.visits[0].date='2026-02-10';
+ assert.equal(ctx.lastVisit('a'),'2026-01-20');
+ Object.assign(db.visits[0],proof,{rep_id:'r'});
  assert.equal(ctx.lastVisit('a'),'2026-02-10');
 });

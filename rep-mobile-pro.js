@@ -109,7 +109,7 @@
       </div>
       <div class="rep-pro-primary">
         <button class="jms-go-customer" type="button" onclick="window.jmsRepGoToCustomer&&window.jmsRepGoToCustomer('${safeId}',this.closest('.rep-pro-card').querySelector('h3').textContent.trim())">🚗 متجه للعميل</button>
-        <button class="visit" type="button" onclick="quickVisit('${safeId}')">تسجيل زيارة</button>
+        <button class="visit" type="button" onclick="quickVisit('${safeId}')"><span data-i18n=ui_8d55d586a899>تسجيل نشاط</span></button>
         <button class="order" type="button" onclick="openQuoteForm('${safeId}')">طلب جديد</button>
         <button class="meeting" type="button" onclick="appointment('${safeId}')">تحديد موعد</button>
         <button class="profile" type="button" onclick="jmsOpenCustomer360Growth('${safeId}')">ملف العميل</button>

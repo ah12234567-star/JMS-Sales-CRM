@@ -9,6 +9,7 @@ test('manager report access and data minimization',async()=>{
    if(path.startsWith('jms_customers'))return [499,500].map((debt_balance,i)=>({id:String(i+1),data:{rep_id:'r',debt_balance,name:'Client',debt_zeroed_under_500_original:499,notes:'private'}}));
    return [];
  }};
+ vm.runInNewContext(src('activity-policy.js'),ctx);
  vm.runInNewContext(src('api/data-sync.js').replace(/^import .*$/gm,'').replace('export default ',''),ctx);
  const get=role=>ctx.handler({method:'GET',auth:{role},query:{view:'rep-follow'}},{setHeader(){}});
  assert.equal((await get('rep')).code,403);
@@ -40,6 +41,7 @@ test('linked empty customer appears once and stale devices cannot overwrite the 
    if(path.startsWith('jms_customers'))return [{id:'1',data:{rep_id:'r',name:'A',account_code:'9',last_invoice_date:'2026-06-25'}},{id:'2',data:{rep_id:'r',name:'A',jms_duplicate_of:'1'}},{id:'3',data:{rep_id:'r',name:'A'}}];
    return [];
  }};
+ vm.runInNewContext(src('activity-policy.js'),ctx);
  vm.runInNewContext(src('api/data-sync.js').replace(/^import .*$/gm,'').replace('export default ',''),ctx);
  const res={setHeader(){}};
  const report=await ctx.handler({method:'GET',query:{view:'rep-follow'}},res);
@@ -115,6 +117,7 @@ test('customer sync keeps imported dates on a stale upload and accepts a new imp
    if(path.startsWith('jms_customers'))return [{id:'r1',data:prior}];
    return [];
  }};
+ vm.runInNewContext(src('activity-policy.js'),ctx);
  vm.runInNewContext(src('api/data-sync.js').replace(/^import .*$/gm,'').replace('export default ',''),ctx);
  const send=c=>ctx.handler({method:'POST',body:{data:{customers:[c]}}},{});
  await send({id:'r1',name:'R',rep_id:'rep',phone:'new',debt_balance:0});
@@ -137,6 +140,7 @@ test('customer sync keeps imported dates on a stale upload and accepts a new imp
 test('signed balances below the cutoff do not enter either total',()=>{
  const ctx={window:{}};
  vm.runInNewContext(src('sahli-follow.js'),ctx);
+ vm.runInNewContext(src('activity-policy.js'),ctx);
  vm.runInNewContext(src('api/data-sync.js').replace(/^import .*$/gm,'').replace('export default ',''),ctx);
  for(const raw of [-500,-499.99,-0.005,0,0.1,499.99,500]){
   for(const c of [{debt_balance:raw},raw<0?{advance_balance:-raw}:{debt_balance:raw}]){

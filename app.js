@@ -47,7 +47,7 @@ function save(){
 }
 function id(){return crypto.randomUUID?crypto.randomUUID():String(Date.now()+Math.random())}
 function $(id){return document.getElementById(id)}
-function today(){return new Date().toISOString().slice(0,10)}
+function today(){return JMSFollow.today()}
 function month(){return today().slice(0,7)}
 function money(n){return Number(n||0).toLocaleString('ar-SA')}
 function roleText(r){return r==='admin'?'مدير النظام':r==='sales'?'مدير مبيعات':'مندوب'}
@@ -266,11 +266,18 @@ window.addEventListener('pageshow',()=>{if(currentUser&&!document.querySelector(
 function renderAll(){if(!requireLogin()) return; renderStats();renderCustomers();renderSelects();if(typeof renderVisitFilters==='function')renderVisitFilters();if(typeof renderVisits==='function')renderVisits();if(typeof renderQuotes==='function')renderQuotes();if(typeof renderVisitNotes==='function')renderVisitNotes();renderOrders();renderRoutes();renderAlerts();renderUsers();calc();if(typeof renderJmsAI==='function')renderJmsAI()}
 function repName(id){return db.reps.find(r=>r.id===id)?.name||'-'}
 function customerName(id){return db.customers.find(c=>c.id===id)?.name||'-'}
+function lastFieldDate(cid){
+  let latest='';
+  for(const v of db.visits||[]){
+    if(v.customer_id===cid&&v.date>latest&&JMSActivity.completed(v))latest=v.date;
+  }
+  return latest;
+}
 function lastVisit(cid){
   const c=(db.customers||[]).find(x=>x.id===cid);
   let date=JMSFollow.contact(c,c?.last_visit);
   for(const v of db.visits||[]){
-    if(v.customer_id!==cid)continue;
+    if(v.customer_id!==cid||!JMSActivity.completed(v))continue;
     const field=JMSFollow.contact(null,v.date||v.checkin_at);
     if(field>date)date=field;
   }
@@ -293,7 +300,7 @@ function renderStats(){
   mSales.textContent=money(sales);mCollected.textContent=money(coll);collectionRate.textContent=sales?Math.round(coll/sales*100)+'%':'0%';
   const late=allowedCustomers().filter(c=>daysFrom(lastVisit(c.id))>=30).length;
   lateCount.textContent=late;customersCount.textContent=allowedCustomers().length;ordersCount.textContent=monthOrders().length;
-  topReps.innerHTML=db.reps.map(r=>({r,visits:db.visits.filter(v=>v.rep_id===r.id).length,orders:db.orders.filter(o=>o.rep_id===r.id).length})).sort((a,b)=>(b.visits+b.orders)-(a.visits+a.orders)).map(x=>`<div class="route-item"><b>${x.r.name}</b><br>زيارات: ${x.visits} · طلبات: ${x.orders}</div>`).join('')||'لا يوجد بيانات';
+  topReps.innerHTML=db.reps.map(r=>({r,visits:db.visits.filter(JMSActivity.completed).filter(v=>v.rep_id===r.id).length,orders:db.orders.filter(o=>o.rep_id===r.id).length})).sort((a,b)=>(b.visits+b.orders)-(a.visits+a.orders)).map(x=>`<div class="route-item"><b>${x.r.name}</b><br>زيارات: ${x.visits} · طلبات: ${x.orders}</div>`).join('')||'لا يوجد بيانات';
   dashAlerts.innerHTML=allowedCustomers().filter(c=>daysFrom(lastVisit(c.id))>=30).slice(0,5).map(c=>`<div class="alert-card">${c.name} لم تتم زيارته منذ ${daysFrom(lastVisit(c.id))} يوم</div>`).join('')||'لا توجد تنبيهات';
 }
 
@@ -312,7 +319,7 @@ function renderCustomers(){
     </div>`;
   }).join('')||"<div class=\"panel\" data-i18n=\"ui_1027871af7c9\">لا يوجد عملاء</div>";
 }
-function visit(cid){const c=db.customers.find(x=>x.id===cid);db.visits.unshift({id:id(),customer_id:cid,rep_id:c.rep_id,date:today(),notes:'تمت الزيارة'});save();renderAll()}
+function visit(cid){openSmartVisitForm(cid)}
 function newOrder(cid){document.querySelector('[data-page=orders]').click();setTimeout(()=>orderCustomer.value=cid,100)}
 function appointment(cid){let d=prompt('تاريخ الموعد YYYY-MM-DD',today());if(!d)return;let c=db.customers.find(x=>x.id===cid);c.next_date=d;save();renderAll()}
 function collect(cid){let a=Number(prompt('مبلغ التحصيل','0')||0);if(!a)return;let c=db.customers.find(x=>x.id===cid);if(!JMSFollow.recordPayment(c,a))return alert("أدخل مبلغ تحصيل موجبًا");db.collections.unshift({id:id(),customer_id:cid,rep_id:c.rep_id,date:today(),amount:a});save();renderAll()}
@@ -412,7 +419,7 @@ function visitScopeCustomers(repId){
 function visitsInPeriod(){
   if(!window.visitFrom) return [];
   const repId=visitRepFilter.value||'all';
-  let vs=db.visits.filter(v=>inRange(v.date,visitFrom.value,visitTo.value));
+  let vs=db.visits.filter(JMSActivity.completed).filter(v=>inRange(v.date,visitFrom.value,visitTo.value));
   if((currentUser&&currentUser.role)==='rep') vs=vs.filter(v=>v.rep_id===(currentUser&&currentUser.id));
   if(repId!=='all') vs=vs.filter(v=>v.rep_id===repId);
   return vs;
@@ -424,9 +431,8 @@ function renderVisits(){
   const cs=visitScopeCustomers(repId);
   const vs=visitsInPeriod();
   const visitedIds=new Set(vs.map(v=>v.customer_id));
-  includeInvoiceContacts(visitedIds,cs,visitFrom.value,visitTo.value);
   const notVisited=cs.filter(c=>!visitedIds.has(c.id));
-  const late30=cs.filter(c=>daysFrom(lastVisit(c.id))>=30);
+  const late30=cs.filter(c=>daysFrom(lastFieldDate(c.id))>=30);
 
   visitsPeriodCount.textContent=vs.length;
   visitedCustomersCount.textContent=visitedIds.size;
@@ -446,54 +452,33 @@ function renderVisits(){
   let notList = reportType==='late30' ? late30 : notVisited;
   notVisitedList.innerHTML=notList.map(c=>`<div class="late-line">
     <b>${c.name}</b><br>
-    المندوب: ${repName(c.rep_id)} — آخر زيارة: ${lastVisit(c.id)||'لم يزر'} — التأخير: ${daysFrom(lastVisit(c.id))} يوم
+    المندوب: ${repName(c.rep_id)} — آخر زيارة: ${lastFieldDate(c.id)||'لم يزر'} — التأخير: ${daysFrom(lastFieldDate(c.id))} يوم
     <div class="row-actions"><button onclick="visit('${c.id}')"><span data-i18n=ui_dd5f9783f90a>تسجيل زيارة</span></button><button onclick="appointment('${c.id}')">موعد</button><button onclick="newOrder('${c.id}')">طلب جديد</button></div>
   </div>`).join('') || "<div class=\"ok-line\" data-i18n=\"ui_3b198c0c2876\">لا يوجد عملاء في هذا التقرير</div>";
 
   renderRepVisitSummary();
 }
-function renderRepVisitSummary(){
+function renderRepVisitSummary(filtered){
   if(!window.repVisitSummary) return;
   const reps=(currentUser&&currentUser.role)==='rep'?db.reps.filter(r=>r.id===(currentUser&&currentUser.id)):db.reps;
-  repVisitSummary.innerHTML='<div class="summary-grid">'+reps.map(r=>{
+  const selected=window.visitRepFilter?.value;
+  repVisitSummary.innerHTML='<div class="summary-grid">'+reps.filter(r=>!selected||selected==='all'||r.id===selected).map(r=>{
     const cs=allowedCustomers().filter(c=>c.rep_id===r.id);
-    const vs=db.visits.filter(v=>v.rep_id===r.id && (!window.visitFrom || inRange(v.date,visitFrom.value,visitTo.value)));
+    const activity=(filtered||db.visits).filter(v=>v.rep_id===r.id && (filtered || !window.visitFrom || inRange(v.date,visitFrom.value,visitTo.value)));
     const orders=db.orders.filter(o=>o.rep_id===r.id && (!window.visitFrom || inRange(o.date,visitFrom.value,visitTo.value)));
+    const vs=activity.filter(JMSActivity.completed), totals=JMSActivity.counts(activity);
     const visited=new Set(vs.map(v=>v.customer_id));
     const notv=cs.filter(c=>!visited.has(c.id)).length;
     return `<div class="summary-card"><h4>${r.name}</h4><div class="nums">
+      ${Object.keys(JMSActivity.types).filter(k=>k!=='field_visit').map(k=>`<div><b>${totals[k]}</b><span>${JMSActivity.label(k)}</span></div>`).join('')}
       <div><b>${vs.length}</b><span data-i18n="ui_36f96e340f26">زيارات</span></div>
       <div><b>${orders.length}</b><span data-i18n="ui_88ff1dc5f1fc">طلبات</span></div>
       <div><b>${notv}</b><span data-i18n="ui_ab98ce6b8309">بدون زيارة</span></div>
     </div></div>`;
   }).join('')+'</div>';
 }
-function openVisitForm(){
-  const cs=allowedCustomers();
-  modalBody.innerHTML=`<h2 data-i18n="ui_5a2f4dedc25c">تسجيل زيارة يدوية</h2>
-    <div class="form-grid two">
-      <label><span data-i18n=ui_a042411e90be>العميل</span><select id="mvCustomer">${cs.map(c=>`<option value="${c.id}">${c.name}</option>`).join('')}</select></label>
-      <label><span data-i18n=ui_4059aaa08477>المندوب</span><select id="mvRep">${((currentUser&&currentUser.role)==='rep'?db.reps.filter(r=>r.id===(currentUser&&currentUser.id)):db.reps).map(r=>`<option value="${r.id}">${r.name}</option>`).join('')}</select></label>
-      <label><span data-i18n="ui_d90c384199ac">التاريخ</span><input id="mvDate" type="date" value="${today()}"></label>
-      <label><span data-i18n="ui_a432ea868381">نتيجة الزيارة</span><select id="mvResult"><option value="متابعة" data-i18n="ui_322b7b613468">متابعة</option><option value="طلب جديد" data-i18n="ui_6d43782b2c9f">طلب جديد</option><option data-i18n=ui_68f752e279d8>تحصيل</option><option value="بدون طلب" data-i18n="ui_fa0f0bb09cfd">بدون طلب</option></select></label>
-      <label><span data-i18n="ui_b838ce9d2065">وقت الوصول</span><input id="mvArrive" type="time"></label>
-      <label><span data-i18n="ui_fcc600c8f7cf">وقت المغادرة</span><input id="mvLeave" type="time"></label>
-    </div>
-    <br><label><span data-i18n="ui_d446d2dc6b81">ملاحظات</span><input id="mvNotes" placeholder="ملاحظات الزيارة" data-i18n-placeholder="ui_00f8f581fe0d"></label>
-    <br><button class="primary" onclick="saveManualVisit()" data-i18n="ui_4f26a96c4a8d">حفظ الزيارة</button>`;
-  modal.classList.remove('hidden');
-}
-function saveManualVisit(){
-  const arrive=mvArrive.value||'', leave=mvLeave.value||'';
-  let duration='-';
-  if(arrive && leave){
-    const [ah,am]=arrive.split(':').map(Number), [lh,lm]=leave.split(':').map(Number);
-    const mins=(lh*60+lm)-(ah*60+am);
-    if(mins>=0) duration=mins+' دقيقة';
-  }
-  db.visits.unshift({id:id(),customer_id:mvCustomer.value,rep_id:mvRep.value,date:mvDate.value||today(),result:mvResult.value,arrive_time:arrive,leave_time:leave,duration,notes:mvNotes.value});
-  save();closeModal();renderAll();
-}
+function openVisitForm(){openSmartVisitForm()}
+
 
 
 
@@ -734,7 +719,7 @@ function convertQuoteToOrder(qid){
     if(window.customersCount) customersCount.textContent=cs.length;
     if(window.ordersCount) ordersCount.textContent=ord.length;
     if(window.topReps){
-      topReps.innerHTML=(db.reps||[]).map(r=>({r,visits:(db.visits||[]).filter(v=>v.rep_id===r.id).length,orders:(db.orders||[]).filter(o=>o.rep_id===r.id).length})).sort((a,b)=>(b.visits+b.orders)-(a.visits+a.orders)).map(x=>`<div class="route-item"><b>${x.r.name}</b><br>زيارات: ${x.visits} · طلبات: ${x.orders}</div>`).join('')||'لا يوجد بيانات';
+      topReps.innerHTML=(db.reps||[]).map(r=>({r,visits:(db.visits||[]).filter(JMSActivity.completed).filter(v=>v.rep_id===r.id).length,orders:(db.orders||[]).filter(o=>o.rep_id===r.id).length})).sort((a,b)=>(b.visits+b.orders)-(a.visits+a.orders)).map(x=>`<div class="route-item"><b>${x.r.name}</b><br>زيارات: ${x.visits} · طلبات: ${x.orders}</div>`).join('')||'لا يوجد بيانات';
     }
     if(window.dashAlerts){
       dashAlerts.innerHTML=cs.filter(c=>{const d=daysFrom(typeof lastVisit==='function'?lastVisit(c.id):'');return d===null || d>=30}).slice(0,5).map(c=>{
@@ -1026,10 +1011,10 @@ function convertQuoteToOrder(qid){
     };
     db.visitReports.unshift(report);
 
-    // also register a visit record
+    // A manual report is preserved for review, never credited as a field visit.
     db.visits ||= [];
     db.visits.unshift({
-      id: localId(),
+      id: localId(), activity_type:"manual_report",
       customer_id: customerId,
       rep_id: repId,
       date: report.date,
@@ -1071,7 +1056,7 @@ function convertQuoteToOrder(qid){
 
   // Override visit action to open report form instead of simple visit
   window.visit = function(customerId){
-    openVisitReportForm(customerId);
+    openSmartVisitForm(customerId);
   };
 
   // Enhance customer cards by replacing the first button behavior through existing visit()
@@ -1603,7 +1588,7 @@ function convertQuoteToOrder(qid){
     if(window.mSales)mSales.textContent=money(sales); if(window.mCollected)mCollected.textContent=money(coll); if(window.collectionRate)collectionRate.textContent=sales?Math.round(coll/sales*100)+'%':'0%';
     const late=allowedCustomers().filter(c=>{const d=daysFrom(lastVisit(c.id));return d!==null&&d>=30}).length;
     if(window.lateCount)lateCount.textContent=late; if(window.customersCount)customersCount.textContent=allowedCustomers().length; if(window.ordersCount)ordersCount.textContent=monthOrders().length;
-    if(window.topReps)topReps.innerHTML=db.reps.map(r=>({r,visits:db.visits.filter(v=>v.rep_id===r.id).length,orders:db.orders.filter(o=>o.rep_id===r.id).length})).sort((a,b)=>(b.visits+b.orders)-(a.visits+a.orders)).map(x=>`<div class="route-item"><b>${x.r.name}</b><br>زيارات: ${x.visits} · طلبات: ${x.orders}</div>`).join('')||'لا يوجد بيانات';
+    if(window.topReps)topReps.innerHTML=db.reps.map(r=>({r,visits:db.visits.filter(JMSActivity.completed).filter(v=>v.rep_id===r.id).length,orders:db.orders.filter(o=>o.rep_id===r.id).length})).sort((a,b)=>(b.visits+b.orders)-(a.visits+a.orders)).map(x=>`<div class="route-item"><b>${x.r.name}</b><br>زيارات: ${x.visits} · طلبات: ${x.orders}</div>`).join('')||'لا يوجد بيانات';
     if(window.dashAlerts)dashAlerts.innerHTML=allowedCustomers().filter(c=>{const d=daysFrom(lastVisit(c.id));return d===null||d>=30}).slice(0,6).map(c=>{const d=daysFrom(lastVisit(c.id));return `<div class="alert-card">${c.name} — ${d===null?'لم تتم زيارته':('لم تتم زيارته منذ '+d+' يوم')}</div>`}).join('')||'لا توجد تنبيهات';
   };
 
@@ -2698,7 +2683,7 @@ function convertQuoteToOrder(qid){
   function roleIsManager(){ return currentUser && ((currentUser&&currentUser.role) === 'admin' || (currentUser&&currentUser.role) === 'sales'); }
   function repObj(repId){ return db.reps.find(r=>r.id===repId) || db.users.find(u=>u.id===repId) || {}; }
   function statusText(s){ return s==='on_duty'?'على الدوام':s==='in_visit'?'في زيارة':'خارج الدوام'; }
-  function todayVisits(repId){ return db.visits.filter(v=>v.rep_id===repId && String(v.date||v.visit_date||'').startsWith(tdy())).length; }
+  function todayVisits(repId){ return db.visits.filter(JMSActivity.completed).filter(v=>v.rep_id===repId && String(v.date||v.visit_date||'').startsWith(tdy())).length; }
   function todayQuotes(repId){ return (db.quotes||[]).filter(q=>q.rep_id===repId && String(q.date||q.quote_date||q.created_at||'').startsWith(tdy())).length; }
   function todayOrders(repId){ return (db.orders||[]).filter(o=>o.rep_id===repId && String(o.date||o.order_date||'').startsWith(tdy())).length; }
   function currentAttendance(repId){
@@ -2728,7 +2713,7 @@ function convertQuoteToOrder(qid){
     navigator.geolocation.getCurrentPosition(
       pos => callback({lat:pos.coords.latitude,lng:pos.coords.longitude,accuracy:pos.coords.accuracy}, null),
       err => callback(null, 'لم يتم السماح بتحديد الموقع أو حدث خطأ'),
-      {enableHighAccuracy:true, timeout:12000, maximumAge:30000}
+      {enableHighAccuracy:true, timeout:12000, maximumAge:0}
     );
   }
 
@@ -2976,7 +2961,7 @@ function convertQuoteToOrder(qid){
     navigator.geolocation.getCurrentPosition(
       pos=>cb({lat:pos.coords.latitude,lng:pos.coords.longitude,accuracy:pos.coords.accuracy},null),
       err=>cb(null,'لم يتم السماح بتحديد الموقع أو حدث خطأ'),
-      {enableHighAccuracy:true,timeout:12000,maximumAge:30000}
+      {enableHighAccuracy:true,timeout:12000,maximumAge:0}
     );
   }
   function saveRender(){
@@ -2988,7 +2973,8 @@ function convertQuoteToOrder(qid){
     ensureVisitData();
     const reps=allowedReps();
     const customers=(typeof allowedCustomers==='function'?allowedCustomers():db.customers);
-    modalBody.innerHTML = `<h2 data-i18n="ui_fc3177c60d17">بدء زيارة ذكية</h2>
+    modalBody.innerHTML = `<h2 data-i18n="ui_fc3177c60d17">تسجيل نشاط</h2>
+      <label>${JMSFollow.t('نوع النشاط','Activity type')}<select id="activityKind"><option value="">—</option></select></label>
       <div class="form-grid two">
         <label><span data-i18n=ui_a042411e90be>العميل</span>
           <select id="svCustomer">
@@ -3013,11 +2999,12 @@ function convertQuoteToOrder(qid){
           </span><input id="svNextDate" type="date">
         </label>
       </div>
-      <label><span data-i18n="ui_0b730bbdf3c9">ملاحظات الوصول
-        </span><input id="svStartNotes" placeholder="ملاحظة مختصرة عند بداية الزيارة" data-i18n-placeholder="ui_2c58adb00d28">
+      <label><span>${JMSFollow.t("ملاحظات","Notes")}
+        </span><input id="svStartNotes" placeholder="ملاحظة مختصرة عند بداية الزيارة">
       </label>
-      <div class="smart-note" data-i18n="ui_e4b0e3d79107">سيتم تسجيل وقت الوصول وموقع GPS إن سمح المتصفح بذلك.</div>
-      <br><button class="primary" onclick="startSmartVisit()" data-i18n="ui_cdf548cce9ab">تسجيل الوصول وبدء الزيارة</button>`;
+      <div class="smart-note" id="activityHelp"></div>
+      <br><button type="button" class="primary" id="activitySave"></button>`;
+    setupActivityForm();
     modal.classList.remove('hidden');
   };
 
@@ -3027,8 +3014,9 @@ function convertQuoteToOrder(qid){
     const repId=svRep.value;
     if(!customerId) return alert('اختر العميل');
     if(!repId) return alert('اختر المندوب');
-    const open=db.visits.find(v=>v.rep_id===repId && !v.checkout_at && (v.smart||v.checkin_at));
+    const open=db.visits.find(v=>v.rep_id===repId && JMSActivity.open(v));
     if(open){
+      if(open.source==='daily_route')return alert(JMSFollow.t('أنهِ الزيارة المفتوحة من المسار أولاً','Finish the open visit from your route first'));
       const openCustomer=customerNm(open.customer_id);
       const openTime=timeStr(open.checkin_at);
       const goToOpen=confirm(`لديك زيارة مفتوحة الآن:\n\nالعميل: ${openCustomer}\nبدأت الساعة: ${openTime}\n\nاضغط موافق لفتحها وإنهائها.`);
@@ -3038,11 +3026,19 @@ function convertQuoteToOrder(qid){
       }
       return;
     }
+    const btn=document.getElementById('activitySave');
+    btn.disabled=true;
     getGeo((geo,err)=>{
+      if(!btn.isConnected)return;
+      btn.disabled=false;
+      if(customerId!==svCustomer.value||document.getElementById('activityKind').value!=='field_visit')return;
+      const customer_site=JMSActivity.site(customerObj(customerId));
+      if(!JMSActivity.acceptable(geo,customer_site))return alert(JMSFollow.t('لم يتم توثيق الوصول. فعّل الموقع الدقيق وتأكد من قربك من العميل ثم أعد المحاولة.','Check-in failed. Enable precise location and retry near the customer.'));
       const v={
+        activity_type:'field_visit',customer_site,created_at:nowIso(),
         id:uid(), smart:true, date:tdy(), customer_id:customerId, rep_id:repId,
         type:svType.value, checkin_at:nowIso(), checkout_at:null,
-        checkin_lat:geo?.lat||null, checkin_lng:geo?.lng||null, checkin_accuracy:geo?.accuracy||null,
+        checkin_lat:geo.lat, checkin_lng:geo.lng, checkin_accuracy:geo?.accuracy||null,
         result:'none', notes:svStartNotes.value||'', next_visit_date:svNextDate.value||''
       };
       db.visits.unshift(v);
@@ -3053,12 +3049,13 @@ function convertQuoteToOrder(qid){
       setRepStatus(repId,'in_visit');
       saveRender();
       closeModal();
-      alert(err ? 'تم بدء الزيارة بدون GPS: '+err : 'تم تسجيل الوصول وبدء الزيارة');
+      alert(JMSFollow.t('تم تسجيل الوصول وبدء الزيارة','Checked in'));
     });
   };
 
   window.endSmartVisit = function(visitId){
     const v=db.visits.find(x=>x.id===visitId);
+    if(v?.source==='daily_route')return window.JMSRouteCoreV2?.completeVisit(v.route_id,v.customer_id);
     if(!v) return;
     modalBody.innerHTML = `<div class="visit-end-sheet">
       <div class="visit-end-heading">
@@ -3116,43 +3113,41 @@ function convertQuoteToOrder(qid){
     const saveButton=document.querySelector('.visit-end-save');
     if(saveButton){saveButton.disabled=true;(window.JMSI18n?.setText || ((el,text)=>el.textContent=text))(saveButton,"جاري الحفظ...");}
 
-    // Finish immediately. GPS is optional and must never block a representative.
-    v.checkout_at=nowIso();
-    v.checkout_lat=null;
-    v.checkout_lng=null;
-    v.checkout_accuracy=null;
-    v.result=result;
-    v.notes=notes;
-    v.next_visit_date=nextDate;
-    v.duration_minutes=minDiff(v.checkin_at,v.checkout_at);
-    v.updated_at=nowIso();
-    const c=customerObj(v.customer_id);
-    if(c){
-      c.last_visit=v.date;
-      c.next_visit_date=v.next_visit_date || c.next_visit_date || '';
-      c.last_visit_result=v.result;
-      c.updated_at=nowIso();
-    }
-    setRepStatus(v.rep_id,'on_duty');
-    saveRender();
-    closeModal();
-
-    if(v.result==='quote' && confirm('تم إنهاء الزيارة. هل تريد إنشاء عرض سعر الآن؟')){
-      if(typeof openQuoteForm==='function') openQuoteForm(v.customer_id);
-    }else{
-      alert('تم حفظ وإنهاء الزيارة بنجاح');
-    }
-
-    // Try to add the checkout location in the background after the visit is closed.
-    getGeo((geo)=>{
-      if(!geo) return;
-      v.checkout_lat=geo.lat;
-      v.checkout_lng=geo.lng;
-      v.checkout_accuracy=geo.accuracy;
+    if(!JMSActivity.open(v))return;
+    getGeo(geo=>{
+      const record=db.visits.find(x=>x.id===visitId);
+      if(!record||!JMSActivity.open(record))return;
+      const v={...record,checkout_at:nowIso(),checkout_lat:geo?.lat??null,checkout_lng:geo?.lng??null,
+        checkout_accuracy:geo?.accuracy??null,status:'completed'};
+      if(!JMSActivity.completed(v)){
+        if(saveButton){saveButton.disabled=false;saveButton.textContent=JMSFollow.t('إعادة المحاولة','Retry')}
+        if(!confirm(JMSFollow.t('تعذّر توثيق الموقع. موافق لحفظ الملاحظات وإغلاق السجل دون احتساب زيارة، أو إلغاء لإعادة المحاولة.','GPS verification failed. OK saves the notes without visit credit. Cancel to retry.')))return;
+        v.status='unverified';
+      }
+      v.result=result;
+      v.notes=notes;
+      v.next_visit_date=nextDate;
+      v.duration_minutes=minDiff(v.checkin_at,v.checkout_at);
       v.updated_at=nowIso();
-      db.repLocations ||= [];
-      db.repLocations.unshift({id:uid(),rep_id:v.rep_id,lat:geo.lat,lng:geo.lng,accuracy:geo.accuracy,source:'visit_checkout',visit_id:v.id,created_at:nowIso()});
-      if(typeof save==='function') save();
+      const c=customerObj(v.customer_id);
+      Object.assign(record,v);
+      if(c&&JMSActivity.completed(v)){
+        c.last_visit=v.date;
+        c.next_visit_date=v.next_visit_date || c.next_visit_date || '';
+        c.last_visit_result=v.result;
+        c.updated_at=nowIso();
+      }
+      setRepStatus(v.rep_id,'on_duty');
+      saveRender();
+      closeModal();
+
+      if(!JMSActivity.completed(v))return alert(JMSActivity.label('unverified'));
+      if(v.result==='quote' && confirm('تم إنهاء الزيارة. هل تريد إنشاء عرض سعر الآن؟')){
+        if(typeof openQuoteForm==='function') openQuoteForm(v.customer_id);
+      }else{
+        alert('تم حفظ وإنهاء الزيارة بنجاح');
+      }
+
     });
   };
 
@@ -3179,12 +3174,12 @@ function convertQuoteToOrder(qid){
       smartVisitRepFilter.innerHTML = `<option value="all" data-i18n="ui_2ad3f8552c55">كل المناديب</option>` + allowedReps().map(r=>`<option value="${r.id}">${r.name}</option>`).join('');
       smartVisitRepFilter.value = old;
     }
-    const todayList=allowedVisitList().filter(v=>String(v.date||'').startsWith(tdy()));
+    const todayList=allowedVisitList().filter(v=>JMSActivity.completed(v)||JMSActivity.open(v)).filter(v=>String(v.date||'').startsWith(tdy()));
     const open=todayList.filter(v=>!v.checkout_at);
     const done=todayList.filter(v=>v.checkout_at);
     const avg=done.length ? Math.round(done.reduce((s,v)=>s+Number(v.duration_minutes||0),0)/done.length) : 0;
     const none=todayList.filter(v=>(v.result||'none')==='none').length;
-    if(window.smartVisitsToday) smartVisitsToday.textContent=todayList.length;
+    if(window.smartVisitsToday) smartVisitsToday.textContent=done.length;
     if(window.smartVisitsOpen) smartVisitsOpen.textContent=open.length;
     if(window.smartVisitsAvg) smartVisitsAvg.textContent=avg;
     if(window.smartVisitsNoResult) smartVisitsNoResult.textContent=none;
@@ -3192,7 +3187,7 @@ function convertQuoteToOrder(qid){
     const q=(smartVisitSearch?.value||'').trim();
     const rf=smartVisitResultFilter?.value||'all';
     const repf=smartVisitRepFilter?.value||'all';
-    const list=allowedVisitList().filter(v=>{
+    const list=allowedVisitList().filter(v=>JMSActivity.completed(v)||JMSActivity.open(v)).filter(v=>{
       if(rf!=='all'){
         if(rf==='none' && (v.result||'none')!=='none') return false;
         if(rf!=='none' && v.result!==rf) return false;
@@ -3277,12 +3272,15 @@ function convertQuoteToOrder(qid){
   function resultText(r){ return ({quote:'عرض سعر',sale:'تم البيع',collection:'تحصيل',no_manager:'لا يوجد مسؤول',closed:'العميل مغلق',postponed:'مؤجل',none:'بدون نتيجة',general:'ملاحظة عامة'})[r||'none'] || (r||'بدون نتيجة'); }
   function minDiff(a,b){ if(!a||!b) return 0; return Math.max(0, Math.round((new Date(b)-new Date(a))/60000)); }
   function startDate(){
+    if(document.getElementById('smartVisits')?.classList.contains('active'))return '';
     return document.getElementById('visitFrom')?.value || document.getElementById('smartVisitFrom')?.value || '';
   }
   function endDate(){
+    if(document.getElementById('smartVisits')?.classList.contains('active'))return '';
     return document.getElementById('visitTo')?.value || document.getElementById('smartVisitTo')?.value || '';
   }
   function selectedRep(){
+    if(document.getElementById('smartVisits')?.classList.contains('active'))return document.getElementById('smartVisitRepFilter')?.value||'all';
     return document.getElementById('visitRepFilter')?.value || document.getElementById('visitRep')?.value || document.getElementById('smartVisitRepFilter')?.value || 'all';
   }
   function selectedResult(){
@@ -3298,8 +3296,8 @@ function convertQuoteToOrder(qid){
     return db.reps || [];
   }
   function normalizeVisit(v){
-    const checkin = v.checkin_at || v.arrival_time || v.created_at || '';
-    const checkout = v.checkout_at || v.departure_time || '';
+    const checkin = v.checkin_at || '';
+    const checkout = v.checkout_at || '';
     return {
       ...v,
       date: dateStr(v) || tdy(),
@@ -3319,7 +3317,7 @@ function convertQuoteToOrder(qid){
     const rep=selectedRep();
     const result=selectedResult();
     const q=qText();
-    return db.visits.map(normalizeVisit).filter(v=>{
+    return db.visits.filter(v=>!v.deleted_at&&!v.deleted).map(normalizeVisit).filter(v=>{
       if(isRep() && v.rep_id !== (currentUser&&currentUser.id)) return false;
       if(from && v.date < from) return false;
       if(to && v.date > to) return false;
@@ -3359,9 +3357,8 @@ function convertQuoteToOrder(qid){
     let customerScope = typeof allowedCustomers === 'function' ? allowedCustomers() : db.customers;
     if(rep && rep !== 'all') customerScope=customerScope.filter(c=>c.rep_id===rep);
     const visited=new Set(list.map(v=>v.customer_id).filter(Boolean));
-    includeInvoiceContacts(visited,customerScope,startDate(),endDate());
     const notVisited=customerScope.filter(c=>!visited.has(c.id));
-    const late30=customerScope.filter(c=>typeof daysFrom === 'function' && daysFrom(typeof lastVisit === 'function' ? lastVisit(c.id) : c.last_visit)>=30);
+    const late30=customerScope.filter(c=>typeof daysFrom === 'function' && daysFrom(lastFieldDate(c.id))>=30);
 
     const periodEl=document.getElementById('visitsPeriodCount');
     const visitedEl=document.getElementById('visitedCustomersCount');
@@ -3380,7 +3377,7 @@ function convertQuoteToOrder(qid){
     return customers;
   }
   function customerReportCard(c,latestVisit){
-    const visitDate=JMSFollow.contact(c,latestVisit?.date)||lastVisit(c.id);
+    const visitDate=latestVisit?.date||lastFieldDate(c.id);
     const delay=typeof daysFrom === 'function' ? daysFrom(visitDate) : '-';
     return `<div class="late-line">
       <b>${esc(c.name||'-')}</b><br>
@@ -3399,7 +3396,6 @@ function convertQuoteToOrder(qid){
     const latestByCustomer=new Map();
     list.forEach(v=>{ if(v.customer_id && !latestByCustomer.has(v.customer_id)) latestByCustomer.set(v.customer_id,v); });
     const visitedIds=new Set(latestByCustomer.keys());
-    includeInvoiceContacts(visitedIds,customers,startDate(),endDate());
     const type=document.getElementById('visitReportType')?.value || 'visited';
     let rows=[];
     let title='العملاء الذين تمت زيارتهم';
@@ -3408,7 +3404,7 @@ function convertQuoteToOrder(qid){
       rows=customers.filter(c=>!visitedIds.has(c.id));
     }else if(type==='late30'){
       title='العملاء المتأخرون أكثر من 30 يوم';
-      rows=customers.filter(c=>typeof daysFrom === 'function' && daysFrom(typeof lastVisit === 'function' ? lastVisit(c.id) : c.last_visit)>=30);
+      rows=customers.filter(c=>typeof daysFrom === 'function' && daysFrom(lastFieldDate(c.id))>=30);
     }else{
       rows=customers.filter(c=>visitedIds.has(c.id));
     }
@@ -3418,10 +3414,15 @@ function convertQuoteToOrder(qid){
   }
   function visitCard(v){
     const open=!v.checkout_at;
-    const locIn = v.checkin_lat && v.checkin_lng;
-    const locOut = v.checkout_lat && v.checkout_lng;
+    if(v.arrival_gps||v.checkout_gps){
+      const a=JMSActivity.point(v,'checkin'),b=JMSActivity.point(v,'checkout');
+      v={...v,checkin_lat:a.lat,checkin_lng:a.lng,checkout_lat:b.lat,checkout_lng:b.lng};
+    }
+    const locIn = Number.isFinite(v.checkin_lat)&&Number.isFinite(v.checkin_lng);
+    const locOut = Number.isFinite(v.checkout_lat)&&Number.isFinite(v.checkout_lng);
     return `<div class="visit-report-card ${open?'open':''}">
       <h3>${cn(v.customer_id)}</h3>
+      <small>${v.customer_site?JMSFollow.t('مطابق لموقع العميل','Site matched'):JMSFollow.t('لا يوجد موقع مسجّل للمطابقة','No registered site to compare')}</small>
       <p>${rn(v.rep_id)} · ${v.date} · <b data-i18n-text>${open?'زيارة مفتوحة':'زيارة منتهية'}</b></p>
       <span class="visit-result">${resultText(v.result)}</span>
       <div class="visit-report-meta">
@@ -3430,7 +3431,7 @@ function convertQuoteToOrder(qid){
         <div><span data-i18n="ui_c35dd167e4af">مدة الزيارة</span><b>${v.duration_minutes || 0} دقيقة</b></div>
         <div><span data-i18n="ui_18b635ce6426">الزيارة القادمة</span><b>${v.next_visit_date || '-'}</b></div>
       </div>
-      <div class="smart-note">${v.notes || 'لا توجد ملاحظات'}</div>
+      <div class="smart-note">${esc(v.notes || 'لا توجد ملاحظات')}</div>
       <div class="visit-report-actions">
         ${open?`<button onclick="endSmartVisit('${v.id}')"><span data-i18n=ui_85f1fa591da1>إنهاء الزيارة</span></button>`:''}
         ${locIn?`<button class="map" onclick="window.open('https://www.google.com/maps?q=${v.checkin_lat},${v.checkin_lng}','_blank')">موقع الوصول</button>`:''}
@@ -3458,10 +3459,22 @@ function convertQuoteToOrder(qid){
   window.renderSmartVisits = function(){
     ensureVisits();
     renderRepFilters();
-    const list=filteredVisits();
+    const activities=filteredVisits();
+    showActivities(activities);
+    showActivities(activities.filter(v=>v.date===tdy()),'smartActivityReport');
+    const url=new URL(location.href),requested=url.searchParams.get('activityCustomer');
+    if(requested&&allowedCustomers().some(c=>c.id===requested)){
+      url.searchParams.delete('activityCustomer');history.replaceState(null,'',url);
+      openSmartVisitForm(requested);
+    }
+    const list=activities.filter(JMSActivity.completed);
+    const visible=activities.filter(v=>JMSActivity.completed(v)||JMSActivity.open(v));
     updateStats(list);
+    if(window.smartVisitsOpen)smartVisitsOpen.textContent=visible.filter(JMSActivity.open).length;
+    if(window.smartVisitsToday)smartVisitsToday.textContent=list.filter(v=>v.date===tdy()).length;
+    renderRepVisitSummary(activities);
     if(window.smartVisitsGrid){
-      smartVisitsGrid.innerHTML = list.map(visitCard).join('') || "<div class=\"panel\" data-i18n=\"ui_a8ce9578b481\">لا توجد زيارات حسب الفلتر المحدد</div>";
+      smartVisitsGrid.innerHTML = visible.map(visitCard).join('') || "<div class=\"panel\" data-i18n=\"ui_a8ce9578b481\">لا توجد زيارات حسب الفلتر المحدد</div>";
     }
     if(window.visitLog || window.visitsLog){
       const el=window.visitLog || window.visitsLog;
@@ -4001,6 +4014,7 @@ function convertQuoteToOrder(qid){
   window.saveCustomerEditPro = function(customerId){
     const c = getCustomer(customerId);
     if(!c){ alert('لم يتم العثور على العميل'); return; }
+    const prior={...c};
     c.name = ecName.value.trim();
     c.phone = ecPhone.value.trim();
     c.city = ecCity.value.trim();
@@ -4010,6 +4024,7 @@ function convertQuoteToOrder(qid){
     c.debt_balance = Number(ecDebt.value || 0);
     c.status = ecStatus.value;
     c.notes = ecNotes.value.trim();
+    logCustomerChange(c,prior);
     save();
     closeModal();
     renderAll();
@@ -4030,7 +4045,7 @@ function jmsAiAnswer(q){
     const map={};
     db.reps.forEach(r=>map[r.id]={name:r.name,customers:0,visits:0,quotes:0,orders:0,collection:0});
     db.customers.forEach(c=>{if(map[c.rep_id])map[c.rep_id].customers++});
-    db.visits.forEach(v=>{if(map[v.rep_id])map[v.rep_id].visits++});
+    db.visits.filter(JMSActivity.completed).forEach(v=>{if(map[v.rep_id])map[v.rep_id].visits++});
     db.quotes.forEach(v=>{if(map[v.rep_id])map[v.rep_id].quotes++});
     db.orders.forEach(v=>{if(map[v.rep_id])map[v.rep_id].orders++});
     (db.collections||[]).forEach(col=>{
@@ -4063,7 +4078,7 @@ function jmsAiAnswer(q){
     return `عروض الأسعار:\n- إجمالي العروض: ${db.quotes.length}\n- عروض تحتاج متابعة: ${pending.length}\n${pending.slice(0,15).map((x,i)=>`${i+1}. ${x.quote_no||x.id} - ${jmsAiCustomerName(x.customer_id)} - ${jmsAiRepName(x.rep_id)}`).join('\n')||'لا توجد عروض معلقة.'}`;
   }
 
-  return `ملخص اليوم ${todayStr}:\n- العملاء: ${db.customers.length}\n- المناديب: ${db.reps.length}\n- الزيارات: ${db.visits.length}\n- العروض: ${db.quotes.length}\n- الطلبات: ${db.orders.length}\n- التحصيلات: ${(db.collections||[]).length}`;
+  return `ملخص اليوم ${todayStr}:\n- العملاء: ${db.customers.length}\n- المناديب: ${db.reps.length}\n- الزيارات: ${db.visits.filter(JMSActivity.completed).length}\n- العروض: ${db.quotes.length}\n- الطلبات: ${db.orders.length}\n- التحصيلات: ${(db.collections||[]).length}`;
 }
 
 function askJmsAI(q){
@@ -4087,7 +4102,7 @@ function renderJmsAI(){
 
 /* JMS AI ADVANCED LOCAL ENGINE */
 function jmsAiScoreCustomer(c){
-  const visits=(db.visits||[]).filter(v=>v.customer_id===c.id).length;
+  const visits=(db.visits||[]).filter(JMSActivity.completed).filter(v=>v.customer_id===c.id).length;
   const quotes=(db.quotes||[]).filter(q=>q.customer_id===c.id).length;
   const orders=(db.orders||[]).filter(o=>o.customer_id===c.id).length;
   const debt=Number(c.debt_balance||0);
@@ -4250,7 +4265,7 @@ function jmsAiExportData(){
   return {
     customers: db.customers || [],
     reps: db.reps || [],
-    visits: db.visits || [],
+    visits: (db.visits || []).filter(JMSActivity.completed),
     quotes: db.quotes || [],
     orders: db.orders || [],
     collections: db.collections || []
@@ -4348,7 +4363,7 @@ function jmsAiApiDataFinal(){
   return {
     customers: db.customers || [],
     reps: db.reps || [],
-    visits: db.visits || [],
+    visits: (db.visits || []).filter(JMSActivity.completed),
     quotes: db.quotes || [],
     orders: db.orders || [],
     collections: db.collections || []
@@ -4418,7 +4433,7 @@ window.jmsAiApiDataFinal = function(){
   return {
     customers: db.customers || [],
     reps: db.reps || [],
-    visits: db.visits || [],
+    visits: (db.visits || []).filter(JMSActivity.completed),
     quotes: db.quotes || [],
     orders: db.orders || [],
     collections: db.collections || []
@@ -4548,7 +4563,7 @@ askJmsAI = async function(q){
   };
   window.openCustomer360 = function(id){
     const c=(window.db?.customers||[]).find(x=>x.id===id); if(!c) return alert('لم يتم العثور على العميل');
-    const visits=(window.db?.visits||[]).filter(v=>v.customer_id===id);
+    const visits=(window.db?.visits||[]).filter(JMSActivity.completed).filter(v=>v.customer_id===id);
     const orders=customerOrders(id);
     const collections=customerCollections(id);
     const totalSales=orders.reduce((s,o)=>s+Number(o.amount_value||o.total_amount||0),0);
@@ -6113,13 +6128,13 @@ askJmsAI = async function(q){
   }
   function repVisits(){
     const user=window.currentUser || currentUser || {};
-    if(user.role==='rep') return (db.visits||[]).filter(v=>v.rep_id===user.id);
-    return (db.visits||[]);
+    if(user.role==='rep') return (db.visits||[]).filter(JMSActivity.completed).filter(v=>v.rep_id===user.id);
+    return (db.visits||[]).filter(JMSActivity.completed);
   }
   function customerById(cid){return (db.customers||[]).find(c=>c.id===cid)||{};}
   function repDisplayName(rid){return (db.reps||[]).find(r=>r.id===rid)?.name || rid || '-';}
   function lastVisitFor(cid){
-    const field=(db.visits||[]).filter(v=>v.customer_id===cid)
+    const field=(db.visits||[]).filter(JMSActivity.completed).filter(v=>v.customer_id===cid)
       .sort((a,b)=>String(b.date||b.checkin_at||b.created_at||'').localeCompare(String(a.date||a.checkin_at||a.created_at||'')))[0];
     const date=lastVisit(cid);
     if(!date)return null;

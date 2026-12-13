@@ -24,7 +24,7 @@ function today(){return new Date().toISOString().slice(0,10)}
 function money(n){return Number(n||0).toLocaleString('ar-SA')}
 function repName(repId){return (db.reps||[]).find(r=>r.id===repId)?.name||'-'}
 function lastVisit(cid){
-  const v=(db.visits||[]).filter(x=>x.customer_id===cid).sort((a,b)=>String(b.checkin_at||b.date||'').localeCompare(String(a.checkin_at||a.date||'')))[0];
+  const v=(db.visits||[]).filter(JMSActivity.completed).filter(x=>x.customer_id===cid).sort((a,b)=>String(b.checkin_at||b.date||'').localeCompare(String(a.checkin_at||a.date||'')))[0];
   return (v?.checkin_at||v?.date||'-').slice ? (v?.checkin_at||v?.date||'-').slice(0,10) : '-';
 }
 function quoteCount(cid){return (db.quotes||[]).filter(q=>q.customer_id===cid).length}
@@ -57,7 +57,7 @@ function updateKpis(list){
   kpiCustomers.textContent=(db.customers||[]).length;
   heroCustomers.textContent=(db.customers||[]).length;
   kpiFiltered.textContent=list.length;
-  kpiVisits.textContent=(db.visits||[]).filter(v=>String(v.date||v.checkin_at||'').startsWith(today())).length;
+  kpiVisits.textContent=(db.visits||[]).filter(JMSActivity.completed).filter(v=>String(v.date||v.checkin_at||'').startsWith(today())).length;
   kpiQuotes.textContent=(db.quotes||[]).length;
   kpiOrders.textContent=(db.orders||[]).length;
   resultCount.textContent=list.length+' عميل';
@@ -123,9 +123,7 @@ function saveCustomer(cid){
   saveDB();closeModal();render();
 }
 function quickVisit(cid){
-  const c=db.customers.find(x=>x.id===cid);
-  db.visits.unshift({id:id(),customer_id:cid,rep_id:c.rep_id,date:today(),checkin_at:new Date().toISOString(),result:'none',notes:'زيارة من V2'});
-  saveDB();render();alert('تم تسجيل زيارة للعميل');
+  location.href='/index.html?activityCustomer='+encodeURIComponent(cid);
 }
 function openMap(cid){
   const c=db.customers.find(x=>x.id===cid); if(!c)return;
