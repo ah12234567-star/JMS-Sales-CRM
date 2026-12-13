@@ -1,7 +1,7 @@
-const CACHE_NAME='jms-crm-app-v47-activity';
+const CACHE_NAME='jms-crm-app-v48-assignments';
 const SHELL=[
   '/localization.js','/localization.css','/locales/ar.json','/locales/en.json',
-  '/field-rounds.html','/field-rounds.js','/field-rounds.css','/field-rounds-entry.js',
+  '/field-rounds.html','/field-rounds.js','/field-rounds.css','/field-rounds-entry.js','/assignment-alert.js',
   '/','/index.html','/style.css','/manifest.json','/app.js','/activity-policy.js','/activity-ui.js','/config.js','/sahli-follow.js','/manager-follow.js',
   '/store','/store.html','/store.css','/store.js','/store-manifest.json','/store-admin.js',
   '/assets/store/bags.webp','/assets/store/tableware.webp','/assets/store/packaging.webp',
