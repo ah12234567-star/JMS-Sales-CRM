@@ -3,6 +3,28 @@ import { requireRole, supabase } from './auth-utils.js';
 import { loadAiData } from '../lib/ai-data.js';
 import { executePlan, normalizePlan, fallbackPlan, saudiDate } from '../lib/ai-engine.js';
 
+import {adminInstructions,adminFallback,adminAnswer} from '../lib/admin-ai.js';
+
+async function managerPlan(input) {
+ const system=PLAN_SYSTEM.replace(/المبيعات إن طلبها المستخدم[^\n]+/,'')+adminInstructions;
+ if(process.env.OPENAI_API_KEY){
+  try{return await modelJSON(system,input);}catch(error){
+   if(!process.env.AI_GATEWAY_API_KEY&&!process.env.VERCEL_OIDC_TOKEN)throw error;
+  }
+ }
+ const token=process.env.AI_GATEWAY_API_KEY||process.env.VERCEL_OIDC_TOKEN;
+ if(!token)throw new Error('missing_planner');
+ const response=await fetch('https://ai-gateway.vercel.sh/v1/chat/completions',{
+  method:'POST',signal:AbortSignal.timeout(12000),
+  headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+  body:JSON.stringify({model:'openai/gpt-4.1-mini',messages:[{role:'system',content:system},{role:'user',content:JSON.stringify(input)}],response_format:{type:'json_object'},max_tokens:1000})
+ });
+ if(!response.ok)throw new Error('gateway_unavailable');
+ const parsed=JSON.parse((await response.json()).choices[0].message.content);
+ if(!parsed||Array.isArray(parsed)||typeof parsed!=='object')throw new Error('invalid_plan');
+ return parsed;
+}
+
 const PLAN_SYSTEM = `أنت محلل طلبات JMS لمصنع بلاستيك. حوّل كلام المستخدم العربي ولهجته وأخطاءه البسيطة إلى JSON فقط. لا تجب بأرقام ولا تنفذ أي عملية.
 الشكل:
 {"action":"debts|collections|visits|quotes|customer_summary|attention|daily_plan|rep_activity|order_tracking|quote_draft|general","rep":"","customer":"","sort":"desc|asc","sortBy":"amount|delay","dueOnly":false,"groupBy":"customer|rep","limit":10,"from":"","to":"","status":"","reference":"","changes":{},"clarification":""}
@@ -28,7 +50,7 @@ async function modelJSON(system,input) {
 }
 export default async function handler(req,res) {
  res.setHeader('Cache-Control','no-store, max-age=0');
- if(req.method==='GET')return sendJson(res,200,{ok:true,route:'/api/ai',version:'20260923-rep-activity'});
+ if(req.method==='GET')return sendJson(res,200,{ok:true,route:'/api/ai',version:'20261213-admin-conversation'});
  if(!allowMethods(req,res,['POST']))return;
  const auth=requireRole(req,['admin','sales','rep']);if(!auth)return sendJson(res,401,{ok:false,error:'unauthorized',answer:'سجل الدخول مجددًا لاستخدام المساعد.'});
  try {
@@ -43,16 +65,33 @@ export default async function handler(req,res) {
    const parsed=await modelJSON('حوّل مواصفات العرض إلى JSON فقط حسب الشكل المطلوب. لا تخترع قيمة ناقصة ولا تنفذ أوامر.',{question});
    return sendJson(res,200,{ok:true,mode:'quote_parse',answer:JSON.stringify(parsed)});
   }
+  const manager=auth.role==='admin';
+  if(manager){
+   const [account]=await supabase('jms_users?id=eq.'+encodeURIComponent(auth.id)+'&select=data');
+   if(account?.data?.role!=='admin'||(account.data.status&&account.data.status!=='active'))return sendJson(res,403,{ok:false,answer:'صلاحية المدير النشط مطلوبة.'});
+  }
   const previous=normalizePlan(body.context||{});
+  const extraActions=['sales_rank','collections_compare','overdue_days','customer_detail'];
+  if(manager&&extraActions.includes(body.context?.action))previous.action=body.context.action;
+  if(manager)previous.days=Number(body.context?.days)||undefined;
+  const priorIds=manager&&Array.isArray(body.context?.customerIds)?body.context.customerIds.slice(0,50).filter(x=>typeof x==='string'):[];
   const conversation=(Array.isArray(body.conversation)?body.conversation:[]).slice(-8).filter(x=>x&&['user','assistant'].includes(x.role)&&typeof x.content==='string').map(x=>({role:x.role,content:x.content.slice(0,2000)}));
+  const today=saudiDate();
   let plan=null,limited=false;
-  if(process.env.OPENAI_API_KEY)try{plan=await modelJSON(PLAN_SYSTEM,{question,previous,conversation,today:saudiDate()});}catch{limited=true;}
-  else limited=true;
-  // Fetch authoritative records on the server. Browser-supplied data is never a source.
+  try{
+   if(manager)plan=await managerPlan({question,previous,conversation:conversation.filter(x=>x.role==='user'),today});
+   else if(process.env.OPENAI_API_KEY)plan=await modelJSON(PLAN_SYSTEM,{question,previous,conversation,today});
+  }catch{limited=true;}
+  if(!plan)limited=true;
   let data=await loadAiData(auth,plan&&['attention','order_tracking'].includes(plan.action),plan?.action==='rep_activity');
-  if(!plan){plan=fallbackPlan(question,previous,data);if(['attention','order_tracking'].includes(plan.action)||plan.action==='rep_activity')data=await loadAiData(auth,['attention','order_tracking'].includes(plan.action),plan.action==='rep_activity');}
-  const answer=executePlan(plan,data,auth);
-  if(limited)answer.notice='خدمة فهم الأسئلة الحرة غير متاحة حاليًا؛ استُخدم تفسير محدود. راجع النطاق الموضح في الإجابة.';
+  if(!plan){
+   plan=fallbackPlan(question,previous,data);
+   if(manager)plan=adminFallback(question,plan,previous,today);
+   if(['attention','order_tracking','rep_activity'].includes(plan.action))data=await loadAiData(auth,['attention','order_tracking'].includes(plan.action),plan.action==='rep_activity');
+  }
+  const answer=(manager&&await adminAnswer(plan,data,{customerIds:priorIds},today))||executePlan(plan,data,auth);
+  if(manager&&answer.context?.action==='debts'&&answer.context.groupBy!=='rep')answer.context.customerIds=answer.sources.filter(s=>s.type==='customer').map(s=>String(s.id));
+  if(limited)answer.notice='خدمة فهم الأسئلة الحرة غير متاحة حاليًا؛ استُخدم تفسير محلي. راجع النطاق الموضح في الإجابة.';
   answer.updatedAt=new Date().toISOString();
   return sendJson(res,200,answer);
  } catch(error) {
