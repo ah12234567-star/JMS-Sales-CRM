@@ -1,3 +1,4 @@
+import {fieldOverview,assignRound} from '../lib/field-command.js';
 import crypto from 'node:crypto';
 import {json,readBody,requireRole,supabase} from './auth-utils.js';
 import {ROUND_TYPE,ROUND_PROMPT,clean,validDate,validateEntries,normalizeDraft,visibleRound} from '../lib/field-rounds.js';
@@ -21,6 +22,7 @@ export default async function handler(req,res){
   const repName=clean(account.name)||'مندوب';
   if(req.method==='GET'){
    const query=new URL(req.url,'https://jms.local').searchParams;
+   if(query.get('view')==='command')return await fieldOverview(res,auth,today);
    if(query.get('view')==='pending-assignment'){
     if(auth.role!=='rep')return json(res,403,{ok:false});
     const rows=await supabase('jms_routes?select=data&data->>record_type=eq.field_round&data->>entry_method=eq.management_assignment&data->>status=eq.draft&data->>rep_id=eq.'+encodeURIComponent(auth.id)+'&data->>date=eq.'+today+'&order=updated_at.desc');
@@ -43,6 +45,7 @@ export default async function handler(req,res){
    return json(res,200,{ok:true,records:records.slice(0,50).map(publicRecord),hasMore:records.length>50,user:{id:auth.id,role:auth.role,name:repName}});
   }
   const body=await readBody(req);
+  if(body.action==='assign')return await assignRound(res,auth,today,body);
   if(body.action==='acknowledge'){
    if(auth.role!=='rep'||!ID.test(body.id||''))return json(res,403,{ok:false});
    const record=await readRound(body.id);
