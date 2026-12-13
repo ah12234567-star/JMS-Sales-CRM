@@ -82,3 +82,28 @@ test('field round API: prepare, edit, submit, owner isolation, retry and legacy 
   assert.equal(fail.body.record.source_text,'جولة ثانية');
  }finally{globalThis.fetch=oldFetch;for(const k of keys){if(old[k]===undefined)delete process.env[k];else process.env[k]=old[k];}}
 });
+test('only the assigned rep can acknowledge today’s management draft, once, without submitting it',async t=>{
+ const mock=mockCloud();
+ const old=globalThis.fetch,env={...process.env};
+ t.after(()=>{globalThis.fetch=old;process.env=env});
+ Object.assign(process.env,{AUTH_SECRET:'field-rounds-test-only-secret-32-long',SUPABASE_URL:'https://test.invalid',SUPABASE_SERVICE_ROLE_KEY:'fake-test'});
+ globalThis.fetch=mock.fetchMock;
+ const a={id:'a',role:'rep'},b={id:'b',role:'rep'};
+ const id='field-round-12345678-1111-2222-3333-444444444444';
+ const date=new Date(Date.now()+10800000).toISOString().slice(0,10);
+ const data={id,date,rep_id:'a',area:'البلد',source_text:'جولة',record_type:'field_round',status:'draft',entry_method:'management_assignment',entries:[],updated_at:new Date().toISOString()};
+ const lookup=async user=>(await call(user,'GET',{},'?view=pending-assignment')).body.assignment;
+ const ack=user=>call(user,'POST',{action:'acknowledge',id});
+ for(const patch of [{entry_method:'rep_report'},{date:'2001-01-01'},{status:'submitted'}]){
+  mock.store.set(id,{id,data:{...data,...patch}});
+  assert.equal(await lookup(a),null);assert.equal((await ack(a)).statusCode,404);
+ }
+ mock.store.set(id,{id,data});
+ assert.equal(await lookup(b),null);assert.equal((await ack(b)).statusCode,404);
+ assert.equal((await lookup(a)).area,'البلد');
+ const receipt=(await ack(a)).body.acknowledged_at;
+ assert.ok(receipt);assert.equal((await ack(a)).body.acknowledged_at,receipt);
+ assert.equal(await lookup(a),null);
+ assert.equal(mock.store.get(id).data.status,'draft');
+ assert.deepEqual(mock.store.get(id).data.entries,[]);
+});

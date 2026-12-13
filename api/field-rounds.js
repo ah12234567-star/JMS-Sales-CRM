@@ -16,9 +16,17 @@ export default async function handler(req,res){
   const users=await supabase('jms_users?id=eq.'+encodeURIComponent(auth.id)+'&select=id,data&limit=1');
   const account=users?.[0]?.data;
   if(!account||account.status==='disabled'||account.status==='inactive'||account.role!==auth.role)return json(res,403,{ok:false,message:'الحساب غير مخوّل.'});
+  const today=new Date(Date.now()+3*3600000).toISOString().slice(0,10);
+  const assigned=r=>r?.record_type===ROUND_TYPE&&r.entry_method==='management_assignment'&&r.status==='draft'&&r.rep_id===auth.id&&r.date===today;
   const repName=clean(account.name)||'مندوب';
   if(req.method==='GET'){
    const query=new URL(req.url,'https://jms.local').searchParams;
+   if(query.get('view')==='pending-assignment'){
+    if(auth.role!=='rep')return json(res,403,{ok:false});
+    const rows=await supabase('jms_routes?select=data&data->>record_type=eq.field_round&data->>entry_method=eq.management_assignment&data->>status=eq.draft&data->>rep_id=eq.'+encodeURIComponent(auth.id)+'&data->>date=eq.'+today+'&order=updated_at.desc');
+    const r=rows.map(row=>row.data).find(r=>assigned(r)&&!r.acknowledged_at&&ID.test(r.id));
+    return json(res,200,{ok:true,assignment:r?{id:r.id,rep_id:r.rep_id,date:r.date,area:r.area,message:r.source_text}:null});
+   }
    const id=query.get('id');
    if(id){
     if(!ID.test(id))return json(res,400,{ok:false,message:'معرف غير صالح.'});
@@ -35,6 +43,19 @@ export default async function handler(req,res){
    return json(res,200,{ok:true,records:records.slice(0,50).map(publicRecord),hasMore:records.length>50,user:{id:auth.id,role:auth.role,name:repName}});
   }
   const body=await readBody(req);
+  if(body.action==='acknowledge'){
+   if(auth.role!=='rep'||!ID.test(body.id||''))return json(res,403,{ok:false});
+   const record=await readRound(body.id);
+   if(!assigned(record))return json(res,404,{ok:false});
+   if(record.acknowledged_at)return json(res,200,{ok:true,acknowledged_at:record.acknowledged_at});
+   const stamp=new Date().toISOString();
+   const path='jms_routes?id=eq.'+encodeURIComponent(body.id)+'&data->>rep_id=eq.'+encodeURIComponent(auth.id)
+     +'&data->>status=eq.draft&data->>acknowledged_at=is.null&data->>updated_at=eq.'+encodeURIComponent(record.updated_at);
+   const rows=await supabase(path,{method:'PATCH',body:JSON.stringify({updated_at:stamp,data:{...record,acknowledged_at:stamp,acknowledged_by:auth.id,updated_at:stamp}})});
+   const saved=rows?.[0]?.data||await readRound(body.id);
+   if(!assigned(saved)||!saved.acknowledged_at)return json(res,409,{ok:false});
+   return json(res,200,{ok:true,acknowledged_at:saved.acknowledged_at});
+  }
   if(body.action==='prepare'){
    const source=clean(body.text,8001),area=clean(body.area,120),date=body.date;
    if(!source||source.length>8000||!area||!validDate(date))return json(res,400,{ok:false,message:'حدد الحي والتاريخ واكتب ملخصًا حتى 8000 حرف.'});
